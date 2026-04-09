@@ -47,7 +47,7 @@ export const CRA_LABELS: Record<string, { label: string; color: string }> = {
   experian: { label: 'Experian', color: 'blue' },
   equifax: { label: 'Equifax', color: 'indigo' },
   transunion: { label: 'TransUnion', color: 'green' },
-  lexisnexis: { label: 'LexisNexis', color: 'violet' },
+  lexisnexis: { label: 'LexisNexis', color: 'dark' },
   chexsystems: { label: 'ChexSystems', color: 'orange' },
   earlywarning: { label: 'EarlyWarning', color: 'teal' },
 };
@@ -58,6 +58,14 @@ export const CRA_LABELS: Record<string, { label: string; color: string }> = {
 export function getCraInfo(craTarget: string) {
   return CRA_LABELS[craTarget] ?? { label: craTarget, color: 'gray' };
 }
+
+/**
+ * Big 3 CRA options for letter/dispute forms.
+ * Filtered to experian, equifax, transunion only for this phase.
+ */
+export const CRA_OPTIONS = Object.entries(CRA_LABELS)
+  .filter(([value]) => ['experian', 'equifax', 'transunion'].includes(value))
+  .map(([value, { label }]) => ({ value, label }));
 
 // =============================================================================
 // DISPUTE STATUS

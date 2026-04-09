@@ -11,6 +11,7 @@ import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { FW } from '@/theme/ghost-theme';
 
 interface NavLinksProps {
   userRole: 'admin' | 'team' | 'pending';
@@ -79,12 +80,12 @@ export function NavLinks({ userRole }: NavLinksProps) {
             underline="never"
             h="100%"
             px="sm"
+            fw={FW.BODY}
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 6,
               fontSize: 'var(--mantine-font-size-sm)',
-              fontWeight: 500,
               color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
               borderBottom: active
                 ? '2px solid var(--mantine-color-action-6)'
@@ -109,7 +110,7 @@ export function NavLinks({ userRole }: NavLinksProps) {
                 component="span"
                 size="sm"
                 c="dimmed"
-                fw={400}
+                fw={FW.REGULAR}
               >
                 ({item.pendingCount})
               </Text>

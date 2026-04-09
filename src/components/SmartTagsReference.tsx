@@ -184,7 +184,7 @@ export function SmartTagsReference({
         <Tooltip label={isItemFocused ? 'Editing Dispute Item' : 'Letter Scope'} position="right" disabled={displayMode === 'full'}>
           <Badge
             variant="light"
-            color={isItemFocused ? 'violet' : 'blue'}
+            color={isItemFocused ? 'action' : 'blue'}
             size="xs"
             fullWidth
             styles={{ root: { textTransform: 'none', fontWeight: FW.LABEL, height: displayMode === 'iconOnly' ? 32 : undefined } }}

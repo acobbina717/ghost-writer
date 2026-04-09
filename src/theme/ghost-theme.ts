@@ -30,6 +30,7 @@ export const FW = {
   HEADING: 700,
   LABEL: 600,
   BODY: 500,
+  REGULAR: 400,
 } as const;
 
 export const ghostTheme = createTheme({

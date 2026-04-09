@@ -11,7 +11,7 @@ import {
   IconUser,
 } from "@tabler/icons-react";
 import { useUser, useClerk } from "@clerk/nextjs";
-import { LAYOUT, Z } from "@/theme/ghost-theme";
+import { LAYOUT, Z, FW } from "@/theme/ghost-theme";
 
 interface NavTab {
   label: string;
@@ -72,7 +72,7 @@ export function MobileBottomNav() {
             >
               <Stack align="center" gap={2}>
                 <tab.icon size={20} color={color} stroke={1.5} />
-                <Text size="xxs" c={color} fw={active ? 600 : 400} lh={1}>
+                <Text size="xxs" c={color} fw={active ? FW.LABEL : FW.REGULAR} lh={1}>
                   {tab.label}
                 </Text>
               </Stack>
@@ -102,7 +102,7 @@ export function MobileBottomNav() {
                 <Text
                   size="xxs"
                   c="var(--text-tertiary)"
-                  fw={400}
+                  fw={FW.REGULAR}
                   lh={1}
                 >
                   Profile

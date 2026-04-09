@@ -12,6 +12,7 @@ import type * as clients from "../clients.js";
 import type * as constants from "../constants.js";
 import type * as letters from "../letters.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_validations from "../lib/validations.js";
 import type * as pdf from "../pdf.js";
 import type * as users from "../users.js";
 
@@ -26,6 +27,7 @@ declare const fullApi: ApiFromModules<{
   constants: typeof constants;
   letters: typeof letters;
   "lib/auth": typeof lib_auth;
+  "lib/validations": typeof lib_validations;
   pdf: typeof pdf;
   users: typeof users;
 }>;

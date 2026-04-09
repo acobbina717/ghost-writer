@@ -88,15 +88,6 @@ export const PURGE_WARNING_DAYS = 80;
 export const PURGE_DANGER_DAYS = 85;
 
 // =============================================================================
-// CLIENT INFO FIELD KEYS (validated server-side)
-// Keep for backward compatibility during transition period
-// =============================================================================
-
-export const VALID_CLIENT_INFO_FIELD_KEYS = [
-  'name', 'ssn', 'dob', 'address', 'email', 'phone', 'date',
-] as const;
-
-// =============================================================================
 // DISPUTE ITEM SCHEMA GROUPS
 // =============================================================================
 // Three schema groups define which fields a dispute item can have.

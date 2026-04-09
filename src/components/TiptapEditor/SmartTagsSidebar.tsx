@@ -268,10 +268,10 @@ export function SmartTagsSidebar({ editor, disputeTypes = [], displayMode = 'ful
         <Group gap="xs" wrap="wrap" align="center">
           <Badge
             variant="light"
-            color={isInsideDisputeBlock ? 'violet' : 'blue'}
+            color={isInsideDisputeBlock ? 'action' : 'blue'}
             size="sm"
             leftSection={isInsideDisputeBlock ? <IconRepeat size={12} /> : <IconUser size={12} />}
-            styles={{ root: { textTransform: 'none', fontWeight: 500, flexShrink: 0 } }}
+            styles={{ root: { textTransform: 'none', fontWeight: FW.BODY, flexShrink: 0 } }}
           >
             {isInsideDisputeBlock ? 'Dispute' : 'Doc'}
           </Badge>
@@ -284,7 +284,7 @@ export function SmartTagsSidebar({ editor, disputeTypes = [], displayMode = 'ful
           >
             <Button
               variant="light"
-              color="violet"
+              color="action"
               size="compact-xs"
               leftSection={<IconList size={14} />}
               onClick={() => editor?.commands.insertDisputeBlock()}
@@ -309,10 +309,10 @@ export function SmartTagsSidebar({ editor, disputeTypes = [], displayMode = 'ful
         <Tooltip label={isInsideDisputeBlock ? 'Dispute block scope' : 'Document scope'} position="right" withArrow>
           <Badge
             variant="light"
-            color={isInsideDisputeBlock ? 'violet' : 'blue'}
+            color={isInsideDisputeBlock ? 'action' : 'blue'}
             size="xs"
             w={36}
-            styles={{ root: { textTransform: 'none', fontWeight: 500, padding: 0, display: 'flex', justifyContent: 'center' } }}
+            styles={{ root: { textTransform: 'none', fontWeight: FW.BODY, padding: 0, display: 'flex', justifyContent: 'center' } }}
           >
             {isInsideDisputeBlock ? <IconRepeat size={12} /> : <IconUser size={12} />}
           </Badge>
@@ -323,7 +323,7 @@ export function SmartTagsSidebar({ editor, disputeTypes = [], displayMode = 'ful
         <Tooltip label={hasDisputeBlock ? 'Already added' : 'Insert dispute items section'} position="right" withArrow>
           <Button
             variant="light"
-            color="violet"
+            color="action"
             size="compact-sm"
             onClick={() => editor?.commands.insertDisputeBlock()}
             disabled={hasDisputeBlock}
@@ -358,7 +358,7 @@ export function SmartTagsSidebar({ editor, disputeTypes = [], displayMode = 'ful
         {/* Context indicator badge */}
         <Badge
           variant="light"
-          color={isInsideDisputeBlock ? 'violet' : 'blue'}
+          color={isInsideDisputeBlock ? 'action' : 'blue'}
           size="sm"
           leftSection={isInsideDisputeBlock ? <IconRepeat size={12} /> : <IconUser size={12} />}
           fullWidth
@@ -415,7 +415,7 @@ export function SmartTagsSidebar({ editor, disputeTypes = [], displayMode = 'ful
           >
             <Button
               variant="light"
-              color="violet"
+              color="action"
               size="xs"
               justify="flex-start"
               leftSection={<IconList size={14} />}

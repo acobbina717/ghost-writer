@@ -31,70 +31,24 @@ import { TiptapEditor, SmartTagsSidebar } from '@/components/TiptapEditor';
 import { LAYOUT, Z, FW } from '@/theme/ghost-theme';
 import type { ConvexLetter } from '@/lib/convex-types';
 import { hydrateTemplate, findUnresolvedTags } from '@/lib/hydrateTemplate';
-import type { HydrationData } from '@/lib/hydrateTemplate';
 import { wrapHtmlForPreview } from '@/lib/pdf-utils';
 import {
   DISPUTE_TYPES,
   DISPUTE_ITEM_SCHEMAS,
   getSchemaGroupName,
-  getSchemaGroupForType,
 } from '../../../convex/constants';
-import { CRA_LABELS } from '@/lib/constants';
+import { CRA_OPTIONS } from '@/lib/constants';
+import { buildSampleData } from '@/lib/utils';
+import { useEyeComfort } from '@/hooks/useEyeComfort';
+import { IframePreview } from '@/components/IframePreview';
 import type { Editor } from '@tiptap/react';
 
-// Only Big 3 CRAs for this phase
-const CRA_OPTIONS = Object.entries(CRA_LABELS)
-  .filter(([value]) => ['experian', 'equifax', 'transunion'].includes(value))
-  .map(([value, { label }]) => ({ value, label }));
-
-/**
- * Filter dispute type options: after the first selection, only show
- * types in the same schema group.
- */
 function getFilteredDisputeTypes(selected: string[]): string[] {
   if (selected.length === 0) return [...DISPUTE_TYPES];
   const group = getSchemaGroupName(selected[0]);
   if (!group) return [...DISPUTE_TYPES];
   const schema = DISPUTE_ITEM_SCHEMAS.find(s => s.group === group);
   return schema ? schema.types : [...DISPUTE_TYPES];
-}
-
-function buildSampleData(disputeTypes: string[]): HydrationData {
-  const schema = disputeTypes.length > 0 ? getSchemaGroupForType(disputeTypes[0]) : undefined;
-
-  // Build sample dispute items based on the schema group
-  const sampleItems = [];
-  if (schema?.group === 'inquiry') {
-    sampleItems.push(
-      { creditorName: 'Capital One', inquiryDate: '01/15/2025' },
-      { creditorName: 'Discover Financial', inquiryDate: '03/22/2025' },
-    );
-  } else if (schema?.group === 'late_payment') {
-    sampleItems.push(
-      { creditorName: 'Chase', monthsLate: '60', monthLate: '03/2024' },
-      { creditorName: 'Wells Fargo', monthsLate: '30', monthLate: '07/2024' },
-    );
-  } else {
-    sampleItems.push(
-      { creditorName: 'Sample Creditor Inc.', accountNumber: 'XXXX-1234', dateOpened: '06/2020', balance: '$4,500' },
-      { creditorName: 'Another Company LLC', accountNumber: 'XXXX-5678', dateOpened: '01/2019', balance: '$2,100' },
-    );
-  }
-
-  return {
-    firstName: 'Jane',
-    lastName: 'Sample',
-    address1: '123 Example St',
-    city: 'Anytown',
-    state: 'NY',
-    zipCode: '10001',
-    last4SSN: '1234',
-    email: 'jane.sample@example.com',
-    phone: '(555) 123-4567',
-    dateOfBirth: '01/15/1990',
-    disputeType: disputeTypes[0] || 'Collection',
-    disputeItems: sampleItems,
-  };
 }
 
 interface LetterFormProps {
@@ -143,7 +97,7 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
     setDisputeTypes(values);
   };
 
-  const [dimPreview, setDimPreview] = useState(false);
+  const { dimPreview, toggle: toggleEyeComfort, filterStyle: eyeComfortFilter } = useEyeComfort();
   const livePreviewHtml = useLivePreview(content, disputeTypes);
   const isDesktop = useMediaQuery('(min-width: 75em)') ?? true;
   const [mobileView, setMobileView] = useState<string>('editor');
@@ -315,7 +269,7 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
       </Paper>
 
       {/* Desk layout: Editor (with gutter tags) + Preview */}
-      <Grid gutter="lg" style={{ flex: 1, minHeight: 0, paddingBottom: isDesktop ? undefined : 56 }}>
+      <Grid gutter="lg" style={{ flex: 1, minHeight: 0, paddingBottom: isDesktop ? undefined : LAYOUT.MOBILE_NAV_HEIGHT }}>
         {/* LEFT: Desk area (smart tags gutter + paper) */}
         <Grid.Col
           span={{ base: 12, lg: 7 }}
@@ -335,7 +289,7 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
                     leftSection={<IconTags size={14} />}
                     rightSection={tagsExpanded ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
                     justify="space-between"
-                    styles={{ inner: { justifyContent: 'space-between' }, label: { fontWeight: 500 } }}
+                    styles={{ inner: { justifyContent: 'space-between' }, label: { fontWeight: FW.BODY } }}
                   >
                     Smart Tags
                   </Button>
@@ -353,7 +307,7 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
               <Group gap="md" align="flex-start" wrap="nowrap" justify="center">
                 {/* Wide screens: full sidebar gutter */}
                 {isWide && (
-                  <Box style={{ width: LAYOUT.GUTTER_WIDE, flexShrink: 0, position: 'sticky', top: LAYOUT.HEADER_TOTAL + 16 }}>
+                  <Box style={{ width: LAYOUT.GUTTER_WIDE, flexShrink: 0, position: 'sticky', top: 16 }}>
                     <SmartTagsSidebar
                       editor={editorInstance}
                       disputeTypes={disputeTypes}
@@ -364,7 +318,7 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
 
                 {/* Medium screens: icon-only gutter */}
                 {isMedium && (
-                  <Box style={{ width: LAYOUT.GUTTER_MEDIUM, flexShrink: 0, position: 'sticky', top: LAYOUT.HEADER_TOTAL + 16 }}>
+                  <Box style={{ width: LAYOUT.GUTTER_MEDIUM, flexShrink: 0, position: 'sticky', top: 16 }}>
                     <Paper withBorder p={4} radius="sm">
                       <SmartTagsSidebar
                         editor={editorInstance}
@@ -416,7 +370,7 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
                     variant={dimPreview ? 'filled' : 'subtle'}
                     color={dimPreview ? 'yellow.6' : 'gray'}
                     size="sm"
-                    onClick={() => setDimPreview(prev => !prev)}
+                    onClick={toggleEyeComfort}
                     aria-label="Toggle eye comfort mode"
                   >
                     <IconSunglasses size={16} />
@@ -426,46 +380,13 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
               </Group>
             </Group>
 
-            <Paper
-              withBorder
-              radius="sm"
-              style={{ flex: 1, overflow: 'hidden', position: 'relative' }}
-              shadow="sm"
-              bg="var(--bg-surface)"
-            >
-              {/* Sample Letter Watermark */}
-              <div style={{
-                position: 'absolute',
-                top: '50%',
-                left: '50%',
-                transform: 'translate(-50%, -50%) rotate(-45deg)',
-                fontSize: '4rem',
-                fontWeight: 900,
-                color: 'var(--text-muted)',
-                opacity: 0.03,
-                pointerEvents: 'none',
-                whiteSpace: 'nowrap',
-                zIndex: 5,
-              }}>
-                SAMPLE TEMPLATE
-              </div>
-
-              <iframe
-                sandbox=""
-                srcDoc={livePreviewHtml}
-                title="Letter preview"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  border: 'none',
-                  background: dimPreview ? 'var(--bg-inset)' : 'var(--bg-surface)',
-                  position: 'relative',
-                  zIndex: 1,
-                  filter: dimPreview ? 'sepia(0.3) brightness(0.9)' : undefined,
-                  transition: `filter var(--duration-default) var(--ease-default), background var(--duration-default) var(--ease-default)`,
-                }}
-              />
-            </Paper>
+            <IframePreview
+              html={livePreviewHtml}
+              dimPreview={dimPreview}
+              eyeComfortFilter={eyeComfortFilter}
+              title="Letter preview"
+              watermark="SAMPLE TEMPLATE"
+            />
           </Stack>
         </Grid.Col>
       </Grid>

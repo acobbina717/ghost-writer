@@ -30,7 +30,9 @@ import {
 import { wrapHtmlForPreview, downloadBase64Pdf } from '@/lib/pdf-utils';
 import type { ConvexLetter, ConvexDisputeItem } from '@/lib/convex-types';
 import { SmartTagsReference } from '@/components/SmartTagsReference';
+import { IframePreview } from '@/components/IframePreview';
 import { LAYOUT, Z, FW } from '@/theme/ghost-theme';
+import { useEyeComfort } from '@/hooks/useEyeComfort';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -128,7 +130,7 @@ export function DisputeGenerateModal({
 
   // ---- Step 5: Preview ----
   const [previewCra, setPreviewCra] = useState('');
-  const [dimPreview, setDimPreview] = useState(false);
+  const { dimPreview, toggle: toggleEyeComfort, reset: resetEyeComfort, filterStyle: eyeComfortFilter } = useEyeComfort();
   const [downloadedCras, setDownloadedCras] = useState<Set<string>>(new Set());
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
@@ -588,6 +590,7 @@ export function DisputeGenerateModal({
     setCraItems({});
     setSelectedLetter(null);
     setPreviewCra('');
+    resetEyeComfort();
     setDownloadedCras(new Set());
     setCreatedDisputes([]);
     setMode('new');
@@ -901,7 +904,7 @@ export function DisputeGenerateModal({
                         variant={dimPreview ? 'filled' : 'subtle'}
                         color={dimPreview ? 'yellow.6' : 'gray'}
                         size="sm"
-                        onClick={() => setDimPreview(prev => !prev)}
+                        onClick={toggleEyeComfort}
                         aria-label="Toggle eye comfort mode"
                       >
                         <IconSunglasses size={16} />
@@ -932,23 +935,13 @@ export function DisputeGenerateModal({
                 )}
 
                 {/* Preview iframe */}
-                <Paper withBorder radius="sm" style={{ flex: 1, overflow: 'hidden', minHeight: 0 }} shadow="sm">
-                  {canPreview ? (
-                    <iframe
-                      sandbox=""
-                      srcDoc={wrapHtmlForPreview(hydratedHtml)}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        border: 'none',
-                        backgroundColor: dimPreview ? 'var(--bg-inset)' : 'var(--bg-surface)',
-                        filter: dimPreview ? 'sepia(0.3) brightness(0.9)' : undefined,
-                        transition: `filter var(--duration-default) var(--ease-default), background-color var(--duration-default) var(--ease-default)`,
-                      }}
-
-                      title={`${getCraLabel(previewCra)} Letter Preview`}
-                    />
-                  ) : (
+                <IframePreview
+                  html={canPreview ? wrapHtmlForPreview(hydratedHtml) : ''}
+                  dimPreview={dimPreview}
+                  eyeComfortFilter={eyeComfortFilter}
+                  title={`${getCraLabel(previewCra)} Letter Preview`}
+                  watermark="PREVIEW ONLY"
+                  emptyState={
                     <Center h="100%">
                       <Stack align="center" gap="sm">
                         <IconFileText size={48} color="var(--text-tertiary)" stroke={1} />
@@ -957,8 +950,8 @@ export function DisputeGenerateModal({
                         </Text>
                       </Stack>
                     </Center>
-                  )}
-                </Paper>
+                  }
+                />
 
                 {/* Download controls */}
                 {canPreview && !itemsExceedLimit && (

@@ -24,7 +24,7 @@ import { IconArrowUp, IconArrowDown, IconArrowsSort, IconChevronRight, IconChevr
 import type { LetterAnalytics } from '@/lib/convex-types';
 import { getCraInfo } from '@/lib/constants';
 import { FW } from '@/theme/ghost-theme';
-import { formatDate as formatDateUtil, getSuccessRateColor } from '@/lib/utils';
+import { formatDate, getSuccessRateColor } from '@/lib/utils';
 
 // =============================================================================
 // TYPES
@@ -38,9 +38,9 @@ interface LetterAnalyticsTableProps {
 // HELPERS
 // =============================================================================
 
-function formatDate(date: Date | null): string {
+function formatDateOrDash(date: Date | null): string {
   if (!date) return '—';
-  return formatDateUtil(new Date(date));
+  return formatDate(new Date(date));
 }
 
 function SortIcon({ isSorted }: { isSorted: false | 'asc' | 'desc' }) {
@@ -142,7 +142,7 @@ export function LetterAnalyticsTable({ letters }: LetterAnalyticsTableProps) {
         header: 'Last Used',
         cell: ({ getValue }) => (
           <Text size="sm" c="dimmed">
-            {formatDate(getValue() as Date | null)}
+            {formatDateOrDash(getValue() as Date | null)}
           </Text>
         ),
         enableSorting: true,

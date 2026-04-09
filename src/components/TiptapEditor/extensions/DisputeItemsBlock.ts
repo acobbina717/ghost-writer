@@ -48,8 +48,8 @@ export const DisputeItemsBlock = Node.create({
       mergeAttributes(HTMLAttributes, {
         'data-dispute-block': 'true',
         style: [
-          'border-left: 2px solid var(--mantine-color-violet-6)',
-          'background: var(--mantine-color-violet-light)',
+          'border-left: 2px solid var(--mantine-color-action-6)',
+          'background: var(--mantine-color-action-light)',
           'padding: var(--mantine-spacing-md)',
           'margin: var(--mantine-spacing-sm) 0',
           'border-radius: var(--mantine-radius-sm)',

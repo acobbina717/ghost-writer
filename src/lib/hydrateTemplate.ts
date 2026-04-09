@@ -53,19 +53,6 @@ export interface HydrationData {
   disputeItems?: DisputeItemData[];
 }
 
-/**
- * Valid client info field keys for backward-compat {{client_info_block}} tag.
- * Keep during transition period — new templates use individual tags.
- */
-export const CLIENT_INFO_FIELD_OPTIONS = [
-  { value: 'name', label: 'Full Name' },
-  { value: 'ssn', label: 'Social Security Number' },
-  { value: 'dob', label: 'Date of Birth' },
-  { value: 'address', label: 'Mailing Address' },
-  { value: 'email', label: 'Email Address' },
-  { value: 'phone', label: 'Phone Number' },
-] as const;
-
 // =============================================================================
 // VALIDATION
 // =============================================================================
@@ -198,9 +185,6 @@ export function hydrateTemplate(template: string, data: HydrationData): string {
     client_dob: data.dateOfBirth || '',
     client_email: data.email || '',
     client_phone: data.phone || '',
-
-    // Legacy aliases (backward compatibility)
-    last_4_ssn: `XXX-XX-${data.last4SSN}`,
 
     // System tags
     current_date: new Date().toLocaleDateString('en-US', {

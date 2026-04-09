@@ -426,9 +426,12 @@ export const createDisputeItems = mutation({
         throw new Error(`Invalid CRA target: ${item.craTarget}`);
       }
 
-      // Validate required fields based on schema group
+      // Validate fields against the dispute type's schema group
       const schema = getSchemaGroupForType(item.disputeType);
       if (schema) {
+        const schemaFieldKeys = new Set(schema.fields.map(f => f.key));
+
+        // Validate required fields
         for (const field of schema.fields) {
           if (field.required) {
             const value = item[field.key as keyof typeof item];
@@ -438,8 +441,16 @@ export const createDisputeItems = mutation({
           }
         }
 
-        // Validate monthsLate values if present
-        if (item.monthsLate && !['30', '60', '90', '120'].includes(item.monthsLate)) {
+        // Reject fields that do not belong to this schema group
+        const optionalDisputeFields = ['accountNumber', 'inquiryDate', 'dateOpened', 'balance', 'monthsLate', 'monthLate'] as const;
+        for (const field of optionalDisputeFields) {
+          if (item[field] !== undefined && !schemaFieldKeys.has(field)) {
+            throw new Error(`Field '${field}' is not valid for ${item.disputeType} disputes`);
+          }
+        }
+
+        // Validate monthsLate value — only applicable to late_payment schema
+        if (schema.group === 'late_payment' && item.monthsLate && !['30', '60', '90', '120'].includes(item.monthsLate)) {
           throw new Error("monthsLate must be 30, 60, 90, or 120");
         }
       }

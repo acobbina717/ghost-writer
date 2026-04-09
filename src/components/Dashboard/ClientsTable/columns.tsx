@@ -4,6 +4,7 @@ import { IconChevronRight, IconChevronDown, IconTrash } from '@tabler/icons-reac
 import Link from 'next/link';
 import type { ClientWithDisputes } from '@/lib/convex-types';
 import { AlertBadge } from './AlertBadge';
+import { FW } from '@/theme/ghost-theme';
 
 
 /**
@@ -53,7 +54,7 @@ export function createColumns(
             component={Link}
             href={`/clients/${client._id}`}
             size="sm"
-            fw={500}
+            fw={FW.BODY}
             onClick={(e) => e.stopPropagation()}
             style={{ textDecoration: 'none' }}
           >
