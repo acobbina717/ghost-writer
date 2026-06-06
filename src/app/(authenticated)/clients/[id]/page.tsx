@@ -23,6 +23,7 @@ export default function ClientDetailPage() {
   // User auth is handled by layout - no need to query/check here
   const client = useQuery(api.clients.getClient, { clientId: id });
   const disputeItems = useQuery(api.clients.getDisputeItemsByClient, { clientId: id });
+  const disputeRounds = useQuery(api.clients.getDisputeRoundsByClient, { clientId: id });
 
   // Redirect if client doesn't exist
   useEffect(() => {
@@ -42,7 +43,7 @@ export default function ClientDetailPage() {
   };
 
   // Loading state or redirecting
-  if (client === undefined || client === null || disputeItems === undefined) {
+  if (client === undefined || client === null || disputeItems === undefined || disputeRounds === undefined) {
     return (
       <Center h="50vh">
         <Loader size="lg" />
@@ -59,10 +60,10 @@ export default function ClientDetailPage() {
   // Compute dispute stats for intelligence layer (I2)
   const disputeStats = (() => {
     const total = disputeItems.length;
-    const removed = disputeItems.filter(d => d.status === 'removed').length;
+    const removed = disputeItems.filter(d => d.status === 'deleted' || d.status === 'updated').length;
     const pending = disputeItems.filter(d => d.status === 'pending').length;
     const verified = disputeItems.filter(d => d.status === 'verified').length;
-    const noChange = disputeItems.filter(d => d.status === 'no_change').length;
+    const noChange = 0;
     const resolved = removed + verified + noChange;
     const removalRate = resolved > 0 ? Math.round((removed / resolved) * 100) : null;
     return { total, removed, pending, verified, noChange, removalRate };
@@ -105,6 +106,7 @@ export default function ClientDetailPage() {
         ) : (
           <ClientDisputesTable
             items={disputeItems}
+            rounds={disputeRounds}
             onOpenGenerateModal={handleOpenGenerateModal}
           />
         )}

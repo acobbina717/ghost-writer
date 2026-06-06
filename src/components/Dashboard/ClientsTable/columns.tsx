@@ -1,6 +1,6 @@
 import type { ColumnDef } from '@tanstack/react-table';
-import { Text, ActionIcon, Tooltip, Box, Badge, Anchor } from '@mantine/core';
-import { IconChevronRight, IconChevronDown, IconTrash } from '@tabler/icons-react';
+import { Text, ActionIcon, Tooltip, Box, Badge, Anchor, Group } from '@mantine/core';
+import { IconChevronRight, IconChevronDown, IconTrash, IconArrowUpRight } from '@tabler/icons-react';
 import Link from 'next/link';
 import type { ClientWithDisputes } from '@/lib/convex-types';
 import { AlertBadge } from './AlertBadge';
@@ -13,8 +13,18 @@ import { FW } from '@/theme/ghost-theme';
  */
 
 export function createColumns(
-  onDeleteClick: (client: ClientWithDisputes) => void
+  onDeleteClick: (client: ClientWithDisputes) => void,
+  now: number,
 ): ColumnDef<ClientWithDisputes>[] {
+  const formatElapsed = (startedAt: number | null) => {
+    if (!startedAt) return 'None';
+    const minutes = Math.max(0, Math.floor((now - startedAt) / 60000));
+    if (minutes < 60) return `${minutes}m`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48) return `${hours}h`;
+    return `${Math.floor(hours / 24)}d`;
+  };
+
   return [
     // Expand/collapse toggle column
     {
@@ -50,16 +60,49 @@ export function createColumns(
       cell: ({ row }) => {
         const client = row.original;
         return (
-          <Anchor
-            component={Link}
-            href={`/clients/${client._id}`}
+          <Group gap="xs" wrap="nowrap">
+            <Anchor
+              component={Link}
+              href={`/clients/${client._id}`}
+              size="sm"
+              fw={FW.BODY}
+              onClick={(e) => e.stopPropagation()}
+              style={{ textDecoration: 'none' }}
+            >
+              {client.firstName} {client.lastName}
+            </Anchor>
+            {client.hasActionableRound && (
+              <Tooltip label="Next round ready" withArrow>
+                <Badge color="red" variant="light" size="sm" leftSection={<IconArrowUpRight size={12} />}>
+                  Action
+                </Badge>
+              </Tooltip>
+            )}
+          </Group>
+        );
+      },
+    },
+
+    // Active round elapsed time
+    {
+      accessorKey: 'oldestOpenRoundStartedAt',
+      header: 'Open Round',
+      enableSorting: true,
+      sortingFn: (rowA, rowB) => {
+        const a = rowA.original.oldestOpenRoundStartedAt ?? Number.POSITIVE_INFINITY;
+        const b = rowB.original.oldestOpenRoundStartedAt ?? Number.POSITIVE_INFINITY;
+        return a - b;
+      },
+      cell: ({ row }) => {
+        const { oldestOpenRoundStartedAt } = row.original;
+        return (
+          <Badge
+            variant="light"
+            color={oldestOpenRoundStartedAt ? 'yellow' : 'gray'}
             size="sm"
-            fw={FW.BODY}
-            onClick={(e) => e.stopPropagation()}
-            style={{ textDecoration: 'none' }}
           >
-            {client.firstName} {client.lastName}
-          </Anchor>
+            {formatElapsed(oldestOpenRoundStartedAt)}
+          </Badge>
         );
       },
     },

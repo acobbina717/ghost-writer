@@ -76,7 +76,7 @@ export const CRA_OPTIONS = Object.entries(CRA_LABELS)
  */
 export const DISPUTE_STATUS_COLORS: Record<string, string> = {
   pending: 'yellow',
-  removed: 'green',
+  deleted: 'green',
+  updated: 'blue',
   verified: 'red',
-  no_change: 'gray',
 };

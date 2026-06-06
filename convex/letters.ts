@@ -1,7 +1,97 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { MutationCtx, QueryCtx, mutation, query } from "./_generated/server";
 import { requireAuth, createAuditLog } from "./lib/auth";
-import { DISPUTE_TYPES, VALID_CRA_TARGETS, areTypesCompatible } from "./constants";
+import { DISPUTE_TYPES, VALID_CRA_TARGETS, areTypesCompatible, getSchemaGroupForType } from "./constants";
+import { Doc, Id } from "./_generated/dataModel";
+import { computeSuccessRate } from "./lib/successRate";
+
+async function getLatestPublishedVersion(ctx: QueryCtx | MutationCtx, letterId: Id<"letters">) {
+  const versions = await ctx.db
+    .query("letterVersions")
+    .withIndex("by_letter_status", (q) => q.eq("letterId", letterId).eq("status", "published"))
+    .collect();
+
+  return versions.sort((a, b) => b.versionNumber - a.versionNumber)[0] ?? null;
+}
+
+async function getLetterWithContent(ctx: QueryCtx | MutationCtx, letter: Doc<"letters">) {
+  const version = await getLatestPublishedVersion(ctx, letter._id);
+  return {
+    ...letter,
+    content: letter.draftContent ?? "",
+    latestVersionId: version?._id ?? null,
+    latestPublishedContent: version?.content ?? "",
+    latestVersionNumber: version?.versionNumber ?? null,
+  };
+}
+
+async function getVersionUsageCount(ctx: QueryCtx | MutationCtx, letterVersionId: Id<"letterVersions">) {
+  const rounds = await ctx.db
+    .query("disputeRounds")
+    .withIndex("by_letter_version", (q) => q.eq("letterVersionId", letterVersionId))
+    .collect();
+  return rounds.length;
+}
+
+async function getRoundItemsForLetter(ctx: QueryCtx | MutationCtx, letterId: Id<"letters">) {
+  const versions = await ctx.db
+    .query("letterVersions")
+    .withIndex("by_letter", (q) => q.eq("letterId", letterId))
+    .collect();
+
+  const roundItems: Array<Doc<"disputeRoundItems"> & { round: Doc<"disputeRounds"> }> = [];
+  for (const version of versions) {
+    const rounds = await ctx.db
+      .query("disputeRounds")
+      .withIndex("by_letter_version", (q) => q.eq("letterVersionId", version._id))
+      .collect();
+
+    for (const round of rounds) {
+      const items = await ctx.db
+        .query("disputeRoundItems")
+        .withIndex("by_round", (q) => q.eq("disputeRoundId", round._id))
+        .collect();
+      for (const item of items) {
+        roundItems.push({ ...item, round });
+      }
+    }
+  }
+
+  return roundItems;
+}
+
+async function getRoundItemsForVersion(ctx: QueryCtx | MutationCtx, letterVersionId: Id<"letterVersions">) {
+  const rounds = await ctx.db
+    .query("disputeRounds")
+    .withIndex("by_letter_version", (q) => q.eq("letterVersionId", letterVersionId))
+    .collect();
+
+  const roundItems: Array<Doc<"disputeRoundItems"> & { round: Doc<"disputeRounds"> }> = [];
+  for (const round of rounds) {
+    const items = await ctx.db
+      .query("disputeRoundItems")
+      .withIndex("by_round", (q) => q.eq("disputeRoundId", round._id))
+      .collect();
+    for (const item of items) {
+      roundItems.push({ ...item, round });
+    }
+  }
+
+  return roundItems;
+}
+
+async function getRoundItemsForVersionWithDisputes(ctx: QueryCtx | MutationCtx, letterVersionId: Id<"letterVersions">) {
+  const roundItems = await getRoundItemsForVersion(ctx, letterVersionId);
+  const enriched = [];
+
+  for (const item of roundItems) {
+    const disputeItem = await ctx.db.get(item.disputeItemId);
+    if (!disputeItem) continue;
+    enriched.push({ ...item, disputeItem });
+  }
+
+  return enriched;
+}
 
 // =============================================================================
 // QUERIES
@@ -19,7 +109,38 @@ export const getLetters = query({
       .order("desc")
       .collect();
 
-    return allLetters;
+    const visibleLetters = [];
+    for (const letter of allLetters) {
+      if (letter.archivedAt) continue;
+      const version = await getLatestPublishedVersion(ctx, letter._id);
+      if (!version) continue;
+      visibleLetters.push({
+        ...letter,
+        content: version.content,
+        latestVersionId: version._id,
+        latestVersionNumber: version.versionNumber,
+      });
+    }
+
+    return visibleLetters;
+  },
+});
+
+/**
+ * Get all letter templates for admin management, including archived rows.
+ */
+export const getAdminLetters = query({
+  handler: async (ctx) => {
+    await requireAuth(ctx, "admin");
+
+    const allLetters = await ctx.db
+      .query("letters")
+      .order("desc")
+      .collect();
+
+    return await Promise.all(
+      allLetters.map((letter) => getLetterWithContent(ctx, letter))
+    );
   },
 });
 
@@ -29,12 +150,71 @@ export const getLetters = query({
 export const getLetter = query({
   args: { id: v.id("letters") },
   handler: async (ctx, args) => {
-    await requireAuth(ctx, "team");
+    await requireAuth(ctx, "admin");
 
     const letter = await ctx.db.get(args.id);
     if (!letter) throw new Error("Letter not found");
 
-    return letter;
+    return await getLetterWithContent(ctx, letter);
+  },
+});
+
+/**
+ * Specialist-facing picker options. Returns published immutable version rows
+ * only; drafts and archived templates are intentionally excluded.
+ */
+export const getPublishedLetterVersions = query({
+  handler: async (ctx) => {
+    await requireAuth(ctx, "team");
+
+    const versions = await ctx.db
+      .query("letterVersions")
+      .withIndex("by_status", (q) => q.eq("status", "published"))
+      .collect();
+
+    const options = [];
+    for (const version of versions) {
+      const letter = await ctx.db.get(version.letterId);
+      if (!letter || letter.archivedAt) continue;
+      const stats = computeSuccessRate(await getRoundItemsForVersion(ctx, version._id));
+      options.push({
+        _id: letter._id,
+        letterVersionId: version._id,
+        title: letter.title,
+        versionNumber: version.versionNumber,
+        content: version.content,
+        disputeTypes: letter.disputeTypes,
+        applicableCRAs: letter.applicableCRAs,
+        maxDisputeItems: letter.maxDisputeItems,
+        publishedAt: version.publishedAt,
+        successRate: stats.rate,
+        resolvedItemCount: stats.resolved,
+        totalItemCount: stats.total,
+      });
+    }
+
+    return options.sort((a, b) => a.title.localeCompare(b.title) || a.versionNumber - b.versionNumber);
+  },
+});
+
+export const getLetterVersions = query({
+  args: { letterId: v.id("letters") },
+  handler: async (ctx, args) => {
+    await requireAuth(ctx, "admin");
+
+    const versions = await ctx.db
+      .query("letterVersions")
+      .withIndex("by_letter", (q) => q.eq("letterId", args.letterId))
+      .collect();
+
+    const enriched = await Promise.all(
+      versions.map(async (version) => ({
+        ...version,
+        usageCount: await getVersionUsageCount(ctx, version._id),
+      })),
+    );
+
+    return enriched.sort((a, b) => a.versionNumber - b.versionNumber);
   },
 });
 
@@ -43,7 +223,7 @@ export const getLetter = query({
  * Lighter than getLetterAnalytics — returns only what the template
  * selection cards need to display intelligence data.
  *
- * TODO(perf): N+1+M query pattern — fetches logs per letter, then disputes per log.
+ * TODO(perf): N+1+M query pattern across versions, rounds, and round items.
  * Acceptable at < 50 letters and < 1000 logs. Consider pre-aggregated stats table
  * if template count or log volume grows significantly.
  */
@@ -56,31 +236,13 @@ export const getTemplateStats = query({
     const stats: Record<string, { successRate: number | null; usageCount: number }> = {};
 
     for (const letter of allLetters) {
-      const logs = await ctx.db
-        .query("generationLogs")
-        .withIndex("by_letter", (q) => q.eq("letterId", letter._id))
-        .collect();
-
-      let successRate: number | null = null;
-
-      if (logs.length > 0) {
-        const disputeIds = [...new Set(logs.flatMap((log) => log.disputeItemIds))];
-        if (disputeIds.length > 0) {
-          const disputes = await Promise.all(
-            disputeIds.map((id) => ctx.db.get(id))
-          );
-          const resolved = disputes.filter(Boolean).filter((d) => d!.status !== "pending");
-          const removed = resolved.filter((d) => d!.status === "removed");
-
-          if (resolved.length > 0) {
-            successRate = Math.round((removed.length / resolved.length) * 100);
-          }
-        }
-      }
+      const roundItems = await getRoundItemsForLetter(ctx, letter._id);
+      const successStats = computeSuccessRate(roundItems);
+      const usageCount = new Set(roundItems.map((item) => item.disputeRoundId)).size;
 
       stats[letter._id] = {
-        successRate,
-        usageCount: logs.length,
+        successRate: successStats.rate,
+        usageCount,
       };
     }
 
@@ -97,68 +259,45 @@ export const getLetterAnalytics = query({
 
     const allLetters = await ctx.db.query("letters").collect();
 
-    // Query generation logs per letter using the by_letter index
     const analytics = await Promise.all(
       allLetters.map(async (letter) => {
-        const letterLogs = await ctx.db
-          .query("generationLogs")
-          .withIndex("by_letter", (q) => q.eq("letterId", letter._id))
-          .collect();
+        const roundItems = await getRoundItemsForLetter(ctx, letter._id);
+        const roundsById = new Map(roundItems.map((item) => [item.round._id, item.round]));
+        const rounds = [...roundsById.values()];
+        const uniqueUserIds = new Set(rounds.map((round) => round.generatedByUserId));
+        const successStats = computeSuccessRate(roundItems);
+        const perCraItems: Record<string, typeof roundItems> = {};
 
-        const uniqueUserIds = new Set(letterLogs.map((log) => log.userId));
-
-        // Collect unique dispute item IDs and fetch only those
-        const letterDisputeIds = letterLogs.flatMap((log) => log.disputeItemIds);
-        const uniqueDisputeIds = [...new Set(letterDisputeIds)];
-
-        let successRate: number | null = null;
-        const perCraStats: Record<string, { removed: number; resolved: number; rate: number | null }> = {};
-
-        if (uniqueDisputeIds.length > 0) {
-          const disputes = await Promise.all(
-            uniqueDisputeIds.map((id) => ctx.db.get(id))
-          );
-          const validDisputes = disputes.filter(Boolean).map((d) => d!);
-          const itemsWithOutcome = validDisputes.filter((d) => d.status !== "pending");
-          const removedItems = validDisputes.filter((d) => d.status === "removed");
-
-          if (itemsWithOutcome.length > 0) {
-            successRate = Math.round(
-              (removedItems.length / itemsWithOutcome.length) * 100
-            );
-          }
-
-          for (const d of validDisputes) {
-            const cra = d.craTarget;
-            if (!perCraStats[cra]) {
-              perCraStats[cra] = { removed: 0, resolved: 0, rate: null };
-            }
-            if (d.status !== "pending") {
-              perCraStats[cra].resolved++;
-              if (d.status === "removed") {
-                perCraStats[cra].removed++;
-              }
-            }
-          }
-
-          for (const cra of Object.keys(perCraStats)) {
-            const s = perCraStats[cra];
-            s.rate = s.resolved > 0
-              ? Math.round((s.removed / s.resolved) * 100)
-              : null;
-          }
+        for (const item of roundItems) {
+          const cra = item.round.craTarget;
+          if (!perCraItems[cra]) perCraItems[cra] = [];
+          perCraItems[cra].push(item);
         }
 
-        const lastUsed = letterLogs.length > 0
-          ? Math.max(...letterLogs.map((log) => log.createdAt))
+        const perCraStats = Object.fromEntries(
+          Object.entries(perCraItems).map(([cra, items]) => {
+            const stats = computeSuccessRate(items);
+            return [cra, {
+              deleted: stats.deleted,
+              updated: stats.updated,
+              verified: stats.verified,
+              resolved: stats.resolved,
+              successes: stats.successes,
+              rate: stats.rate,
+            }];
+          }),
+        );
+
+        const lastUsed = rounds.length > 0
+          ? Math.max(...rounds.map((round) => round.startedAt))
           : null;
 
         return {
           id: letter._id,
           title: letter.title,
-          totalDownloads: letterLogs.length,
+          totalDownloads: rounds.length,
           uniqueUsers: uniqueUserIds.size,
-          successRate,
+          successRate: successStats.rate,
           perCraStats,
           lastUsed,
         };
@@ -179,42 +318,28 @@ export const getLetterStats = query({
     const allLetters = await ctx.db.query("letters").collect();
     const totalLetters = allLetters.length;
 
-    // Get downloads this month using the by_created_at index
+    // Get downloads this month using the by_started_at index
     const startOfMonth = new Date();
     startOfMonth.setDate(1);
     startOfMonth.setHours(0, 0, 0, 0);
     const startOfMonthTimestamp = startOfMonth.getTime();
 
-    const monthlyLogs = await ctx.db
-      .query("generationLogs")
-      .withIndex("by_created_at", (q) => q.gte("createdAt", startOfMonthTimestamp))
+    const monthlyRounds = await ctx.db
+      .query("disputeRounds")
+      .withIndex("by_started_at", (q) => q.gte("startedAt", startOfMonthTimestamp))
       .collect();
-    const totalDownloadsThisMonth = monthlyLogs.length;
+    const totalDownloadsThisMonth = monthlyRounds.length;
 
     // Calculate average success rate per letter using indexed queries
     let totalSuccess = 0;
     let lettersWithRate = 0;
 
     for (const letter of allLetters) {
-      const letterLogs = await ctx.db
-        .query("generationLogs")
-        .withIndex("by_letter", (q) => q.eq("letterId", letter._id))
-        .collect();
-
-      const letterDisputeIds = [...new Set(letterLogs.flatMap((log) => log.disputeItemIds))];
-
-      if (letterDisputeIds.length > 0) {
-        const disputes = await Promise.all(
-          letterDisputeIds.map((id) => ctx.db.get(id))
-        );
-        const statuses = disputes.filter(Boolean).map((d) => d!.status);
-        const itemsWithOutcome = statuses.filter((s) => s !== "pending");
-        const removedItems = statuses.filter((s) => s === "removed");
-
-        if (itemsWithOutcome.length > 0) {
-          totalSuccess += (removedItems.length / itemsWithOutcome.length) * 100;
-          lettersWithRate++;
-        }
+      const roundItems = await getRoundItemsForLetter(ctx, letter._id);
+      const successStats = computeSuccessRate(roundItems);
+      if (successStats.rate !== null) {
+        totalSuccess += successStats.rate;
+        lettersWithRate++;
       }
     }
 
@@ -230,6 +355,169 @@ export const getLetterStats = query({
   },
 });
 
+export const getAdminLetterStatCards = query({
+  handler: async (ctx) => {
+    await requireAuth(ctx, "admin");
+
+    const letters = await ctx.db.query("letters").order("desc").collect();
+    const cards = [];
+
+    for (const letter of letters) {
+      if (letter.archivedAt) continue;
+
+      const versions = await ctx.db
+        .query("letterVersions")
+        .withIndex("by_letter_status", (q) => q.eq("letterId", letter._id).eq("status", "published"))
+        .collect();
+      const roundItems = await getRoundItemsForLetter(ctx, letter._id);
+      const stats = computeSuccessRate(roundItems);
+
+      cards.push({
+        id: letter._id,
+        title: letter.title,
+        versionCount: versions.length,
+        successRate: stats.rate,
+        resolvedItemCount: stats.resolved,
+        totalItemCount: stats.total,
+        updatedAt: letter.updatedAt,
+      });
+    }
+
+    return cards.sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+});
+
+export const getPublishedLetterComparisonOptions = query({
+  handler: async (ctx) => {
+    await requireAuth(ctx, "admin");
+
+    const versions = await ctx.db
+      .query("letterVersions")
+      .withIndex("by_status", (q) => q.eq("status", "published"))
+      .collect();
+    const options = [];
+
+    for (const version of versions) {
+      const letter = await ctx.db.get(version.letterId);
+      if (!letter || letter.archivedAt) continue;
+      const stats = computeSuccessRate(await getRoundItemsForVersion(ctx, version._id));
+      options.push({
+        letterId: letter._id,
+        letterVersionId: version._id,
+        title: letter.title,
+        versionNumber: version.versionNumber,
+        label: `${letter.title} v${version.versionNumber}`,
+        successRate: stats.rate,
+        resolvedItemCount: stats.resolved,
+        totalItemCount: stats.total,
+      });
+    }
+
+    return options.sort((a, b) => a.title.localeCompare(b.title) || a.versionNumber - b.versionNumber);
+  },
+});
+
+export const getLetterAnalyticsDetail = query({
+  args: { letterId: v.id("letters") },
+  handler: async (ctx, args) => {
+    await requireAuth(ctx, "admin");
+
+    const letter = await ctx.db.get(args.letterId);
+    if (!letter || letter.archivedAt) {
+      throw new Error("Letter not found");
+    }
+
+    const versions = await ctx.db
+      .query("letterVersions")
+      .withIndex("by_letter", (q) => q.eq("letterId", args.letterId))
+      .collect();
+    const publishedVersions = versions
+      .filter((version) => version.status === "published")
+      .sort((a, b) => a.versionNumber - b.versionNumber);
+
+    const versionAnalytics = [];
+    const allVersionRoundItems = [];
+    for (const version of publishedVersions) {
+      const roundItems = await getRoundItemsForVersionWithDisputes(ctx, version._id);
+      allVersionRoundItems.push(...roundItems);
+      const roundsById = new Map(roundItems.map((item) => [item.round._id, item.round]));
+      const stats = computeSuccessRate(roundItems);
+
+      const craItems: Record<string, typeof roundItems> = {};
+      const monthItems: Record<string, typeof roundItems> = {};
+
+      for (const item of roundItems) {
+        const cra = item.round.craTarget;
+        if (!craItems[cra]) craItems[cra] = [];
+        craItems[cra].push(item);
+
+        const month = new Date(item.round.startedAt).toISOString().slice(0, 7);
+        if (!monthItems[month]) monthItems[month] = [];
+        monthItems[month].push(item);
+      }
+
+      versionAnalytics.push({
+        letterVersionId: version._id,
+        versionNumber: version.versionNumber,
+        publishedAt: version.publishedAt,
+        roundCount: roundsById.size,
+        totalItemCount: stats.total,
+        resolvedItemCount: stats.resolved,
+        successRate: stats.rate,
+        statusCounts: {
+          deleted: stats.deleted,
+          updated: stats.updated,
+          verified: stats.verified,
+          pending: stats.pending,
+        },
+        overTime: Object.entries(monthItems)
+          .map(([month, items]) => {
+            const monthStats = computeSuccessRate(items);
+            return {
+              month,
+              successRate: monthStats.rate,
+              resolvedItemCount: monthStats.resolved,
+              totalItemCount: monthStats.total,
+            };
+          })
+          .sort((a, b) => a.month.localeCompare(b.month)),
+        craBreakdown: Object.entries(craItems)
+          .map(([cra, items]) => {
+            const craStats = computeSuccessRate(items);
+            return {
+              cra,
+              successRate: craStats.rate,
+              resolvedItemCount: craStats.resolved,
+              totalItemCount: craStats.total,
+              deleted: craStats.deleted,
+              updated: craStats.updated,
+              verified: craStats.verified,
+              pending: craStats.pending,
+            };
+          })
+          .sort((a, b) => a.cra.localeCompare(b.cra)),
+      });
+    }
+
+    const overallStats = computeSuccessRate(allVersionRoundItems);
+
+    return {
+      letter: {
+        id: letter._id,
+        title: letter.title,
+        disputeTypes: letter.disputeTypes,
+        applicableCRAs: letter.applicableCRAs,
+      },
+      overall: {
+        successRate: overallStats.rate,
+        resolvedItemCount: overallStats.resolved,
+        totalItemCount: overallStats.total,
+      },
+      versions: versionAnalytics,
+    };
+  },
+});
+
 /**
  * Get dispute type performance — removal rates grouped by dispute type (admin only).
  *
@@ -240,19 +528,20 @@ export const getDisputeTypePerformance = query({
   handler: async (ctx) => {
     await requireAuth(ctx, "admin");
 
-    const allDisputes = await ctx.db.query("disputeItems").collect();
-
     const byType: Record<string, { total: number; removed: number; resolved: number }> = {};
+    const allRoundItems = await ctx.db.query("disputeRoundItems").collect();
 
-    for (const d of allDisputes) {
-      if (!byType[d.disputeType]) {
-        byType[d.disputeType] = { total: 0, removed: 0, resolved: 0 };
+    for (const roundItem of allRoundItems) {
+      const dispute = await ctx.db.get(roundItem.disputeItemId);
+      if (!dispute) continue;
+      if (!byType[dispute.disputeType]) {
+        byType[dispute.disputeType] = { total: 0, removed: 0, resolved: 0 };
       }
-      byType[d.disputeType].total++;
-      if (d.status !== "pending") {
-        byType[d.disputeType].resolved++;
-        if (d.status === "removed") {
-          byType[d.disputeType].removed++;
+      byType[dispute.disputeType].total++;
+      if (roundItem.status !== "pending") {
+        byType[dispute.disputeType].resolved++;
+        if (roundItem.status === "deleted" || roundItem.status === "updated") {
+          byType[dispute.disputeType].removed++;
         }
       }
     }
@@ -280,19 +569,20 @@ export const getRoundPerformance = query({
   handler: async (ctx) => {
     await requireAuth(ctx, "admin");
 
-    const allDisputes = await ctx.db.query("disputeItems").collect();
-
     const byRound: Record<number, { total: number; removed: number; resolved: number }> = {};
+    const allRoundItems = await ctx.db.query("disputeRoundItems").collect();
 
-    for (const d of allDisputes) {
-      const round = d.currentRound;
+    for (const roundItem of allRoundItems) {
+      const disputeRound = await ctx.db.get(roundItem.disputeRoundId);
+      if (!disputeRound) continue;
+      const round = disputeRound.roundNumber;
       if (!byRound[round]) {
         byRound[round] = { total: 0, removed: 0, resolved: 0 };
       }
       byRound[round].total++;
-      if (d.status !== "pending") {
+      if (roundItem.status !== "pending") {
         byRound[round].resolved++;
-        if (d.status === "removed") {
+        if (roundItem.status === "deleted" || roundItem.status === "updated") {
           byRound[round].removed++;
         }
       }
@@ -316,7 +606,7 @@ export const getRoundPerformance = query({
  * Get team velocity — letters generated per agent per day (admin only).
  *
  * Returns daily breakdowns and per-user totals for charting.
- * Uses the by_created_at index on generationLogs for efficient date-range filtering.
+ * Uses the by_started_at index on disputeRounds for efficient date-range filtering.
  */
 export const getTeamVelocity = query({
   args: {
@@ -329,14 +619,14 @@ export const getTeamVelocity = query({
     const now = Date.now();
     const cutoff = now - days * 24 * 60 * 60 * 1000;
 
-    // Fetch generation logs within the time window using the by_created_at index
-    const logs = await ctx.db
-      .query("generationLogs")
-      .withIndex("by_created_at", (q) => q.gte("createdAt", cutoff))
+    // Fetch generated rounds within the time window using the by_started_at index
+    const rounds = await ctx.db
+      .query("disputeRounds")
+      .withIndex("by_started_at", (q) => q.gte("startedAt", cutoff))
       .collect();
 
     // Collect unique user IDs and batch-fetch user records
-    const uniqueUserIds = [...new Set(logs.map((log) => log.userId))];
+    const uniqueUserIds = [...new Set(rounds.map((round) => round.generatedByUserId))];
     const users = await Promise.all(
       uniqueUserIds.map((id) => ctx.db.get(id))
     );
@@ -350,10 +640,10 @@ export const getTeamVelocity = query({
     const dailyMap = new Map<string, { userId: string; username: string; count: number }>();
     const totalsMap = new Map<string, { userId: string; username: string; totalGenerated: number }>();
 
-    for (const log of logs) {
-      const date = new Date(log.createdAt).toISOString().slice(0, 10);
-      const userId = log.userId as string;
-      const username = userMap.get(log.userId) ?? "Unknown";
+    for (const round of rounds) {
+      const date = new Date(round.startedAt).toISOString().slice(0, 10);
+      const userId = round.generatedByUserId as string;
+      const username = userMap.get(round.generatedByUserId) ?? "Unknown";
 
       // Daily aggregation
       const dailyKey = `${userId}|${date}`;
@@ -430,7 +720,7 @@ export const createLetter = mutation({
     const now = Date.now();
     const letterId = await ctx.db.insert("letters", {
       title: args.title,
-      content: args.content,
+      draftContent: args.content,
       disputeTypes: args.disputeTypes,
       applicableCRAs: args.applicableCRAs,
       maxDisputeItems: args.maxDisputeItems,
@@ -488,14 +778,16 @@ export const updateLetter = mutation({
       throw new Error("maxDisputeItems must be at least 1");
     }
 
-    const { id, ...updates } = args;
+    const { id, content, ...updates } = args;
 
     const existingLetter = await ctx.db.get(id);
     if (!existingLetter) throw new Error("Letter not found");
 
+    const now = Date.now();
     await ctx.db.patch(id, {
       ...updates,
-      updatedAt: Date.now(),
+      draftContent: content,
+      updatedAt: now,
     });
 
     await createAuditLog(ctx, {
@@ -513,6 +805,93 @@ export const updateLetter = mutation({
   },
 });
 
+export const publishLetterDraft = mutation({
+  args: { id: v.id("letters") },
+  handler: async (ctx, args) => {
+    const currentUser = await requireAuth(ctx, "admin");
+    const letter = await ctx.db.get(args.id);
+    if (!letter) throw new Error("Letter not found");
+
+    const content = letter.draftContent?.trim();
+    if (!content || content === "<p></p>") {
+      throw new Error("Save draft content before publishing");
+    }
+
+    const versions = await ctx.db
+      .query("letterVersions")
+      .withIndex("by_letter", (q) => q.eq("letterId", args.id))
+      .collect();
+    const nextVersionNumber =
+      versions.length > 0 ? Math.max(...versions.map((version) => version.versionNumber)) + 1 : 1;
+    const now = Date.now();
+    const versionId = await ctx.db.insert("letterVersions", {
+      letterId: args.id,
+      versionNumber: nextVersionNumber,
+      content: letter.draftContent ?? "",
+      status: "published",
+      publishedAt: now,
+      publishedByUserId: currentUser._id,
+    });
+
+    await ctx.db.patch(args.id, {
+      draftContent: undefined,
+      updatedAt: now,
+    });
+
+    await createAuditLog(ctx, {
+      action: "letter_updated",
+      user: currentUser,
+      entityType: "letterVersion",
+      entityId: versionId,
+      metadata: {
+        letterId: args.id,
+        title: letter.title,
+        versionNumber: nextVersionNumber,
+      },
+    });
+
+    return await ctx.db.get(versionId);
+  },
+});
+
+export const unpublishLetterVersion = mutation({
+  args: { versionId: v.id("letterVersions") },
+  handler: async (ctx, args) => {
+    const currentUser = await requireAuth(ctx, "admin");
+    const version = await ctx.db.get(args.versionId);
+    if (!version) throw new Error("Letter version not found");
+    if (version.status !== "published") return version;
+
+    const usageCount = await getVersionUsageCount(ctx, args.versionId);
+    if (usageCount > 0) {
+      throw new Error(`This version has been used in ${usageCount} rounds and cannot be edited. Create a new version instead.`);
+    }
+
+    await ctx.db.patch(args.versionId, {
+      status: "draft",
+      publishedAt: undefined,
+      publishedByUserId: undefined,
+    });
+    await ctx.db.patch(version.letterId, {
+      draftContent: version.content,
+      updatedAt: Date.now(),
+    });
+
+    await createAuditLog(ctx, {
+      action: "letter_updated",
+      user: currentUser,
+      entityType: "letterVersion",
+      entityId: args.versionId,
+      metadata: {
+        letterId: version.letterId,
+        versionNumber: version.versionNumber,
+      },
+    });
+
+    return await ctx.db.get(args.versionId);
+  },
+});
+
 /**
  * Delete a letter template (admin only)
  */
@@ -524,7 +903,6 @@ export const deleteLetter = mutation({
     const letterToDelete = await ctx.db.get(args.id);
     if (!letterToDelete) throw new Error("Letter not found");
 
-    // Log the action BEFORE deletion
     await createAuditLog(ctx, {
       action: "letter_deleted",
       user: currentUser,
@@ -536,8 +914,10 @@ export const deleteLetter = mutation({
       },
     });
 
-    // Delete the letter
-    await ctx.db.delete(args.id);
+    await ctx.db.patch(args.id, {
+      archivedAt: Date.now(),
+      updatedAt: Date.now(),
+    });
 
     return { success: true };
   },
@@ -555,33 +935,96 @@ export const logGeneration = mutation({
   args: {
     clientId: v.id("clients"),
     letterId: v.id("letters"),
+    letterVersionId: v.optional(v.id("letterVersions")),
     disputeItemIds: v.array(v.id("disputeItems")),
   },
   handler: async (ctx, args) => {
     const currentUser = await requireAuth(ctx, "team");
 
-    const logId = await ctx.db.insert("generationLogs", {
+    const letter = await ctx.db.get(args.letterId);
+    if (!letter || letter.archivedAt) {
+      throw new Error("Letter is not available");
+    }
+
+    const letterVersion = args.letterVersionId
+      ? await ctx.db.get(args.letterVersionId)
+      : await getLatestPublishedVersion(ctx, args.letterId);
+    if (!letterVersion) {
+      throw new Error("Letter has no published version");
+    }
+    if (letterVersion.letterId !== args.letterId || letterVersion.status !== "published") {
+      throw new Error("Letter version is not available");
+    }
+
+    const disputeItems = await Promise.all(
+      args.disputeItemIds.map((id) => ctx.db.get(id))
+    );
+    const validDisputeItems = disputeItems.filter((item): item is Doc<"disputeItems"> => item !== null);
+    if (validDisputeItems.length === 0) {
+      throw new Error("At least one dispute item is required");
+    }
+
+    const craTarget = validDisputeItems[0].craTarget;
+    const schema = getSchemaGroupForType(validDisputeItems[0].disputeType);
+    const schemaGroup = schema?.group ?? validDisputeItems[0].disputeType;
+    if (validDisputeItems.some((item) => item.clientId !== args.clientId)) {
+      throw new Error("All dispute items must belong to the selected client");
+    }
+    if (validDisputeItems.some((item) => item.craTarget !== craTarget)) {
+      throw new Error("All dispute items in a round must target the same CRA");
+    }
+    if (validDisputeItems.some((item) => (getSchemaGroupForType(item.disputeType)?.group ?? item.disputeType) !== schemaGroup)) {
+      throw new Error("All dispute items in a round must share the same schema group");
+    }
+
+    const existingRounds = await ctx.db
+      .query("disputeRounds")
+      .withIndex("by_client_track", (q) =>
+        q.eq("clientId", args.clientId).eq("craTarget", craTarget).eq("schemaGroup", schemaGroup)
+      )
+      .collect();
+    const latestRound = existingRounds
+      .sort((a, b) => b.roundNumber - a.roundNumber || b.startedAt - a.startedAt)[0];
+    if (latestRound && !latestRound.closedAt) {
+      throw new Error("Resolve the current round before generating the next round for this track");
+    }
+    const roundNumber =
+      existingRounds.length > 0 ? Math.max(...existingRounds.map((round) => round.roundNumber)) + 1 : 1;
+    const now = Date.now();
+
+    const roundId = await ctx.db.insert("disputeRounds", {
       clientId: args.clientId,
-      userId: currentUser._id,
-      letterId: args.letterId,
-      disputeItemIds: args.disputeItemIds,
-      status: "pending",
-      createdAt: Date.now(),
+      craTarget,
+      schemaGroup,
+      roundNumber,
+      letterVersionId: letterVersion._id,
+      startedAt: now,
+      generatedByUserId: currentUser._id,
     });
+
+    for (const disputeItem of validDisputeItems) {
+      await ctx.db.insert("disputeRoundItems", {
+        disputeRoundId: roundId,
+        disputeItemId: disputeItem._id,
+        status: "pending",
+      });
+    }
 
     await createAuditLog(ctx, {
       action: "letter_generated",
       user: currentUser,
-      entityType: "generation_log",
-      entityId: logId,
+      entityType: "disputeRound",
+      entityId: roundId,
       metadata: {
         clientId: args.clientId,
         letterId: args.letterId,
+        letterVersionId: letterVersion._id,
         disputeItemCount: args.disputeItemIds.length,
+        roundNumber,
       },
     });
 
-    return await ctx.db.get(logId);
+    return await ctx.db.get(roundId);
   },
 });
 
@@ -590,12 +1033,12 @@ export const logGeneration = mutation({
  * Idempotent — only stamps downloadedAt if not already set.
  */
 export const markGenerationDownloaded = mutation({
-  args: { logId: v.id("generationLogs") },
+  args: { logId: v.id("disputeRounds") },
   handler: async (ctx, args) => {
     await requireAuth(ctx, "team");
-    const log = await ctx.db.get(args.logId);
-    if (!log) throw new Error("Generation log not found");
-    if (log.downloadedAt) return log; // Already stamped — idempotent
+    const round = await ctx.db.get(args.logId);
+    if (!round) throw new Error("Dispute round not found");
+    if (round.downloadedAt) return round; // Already stamped — idempotent
     await ctx.db.patch(args.logId, { downloadedAt: Date.now() });
     return await ctx.db.get(args.logId);
   },
@@ -609,24 +1052,23 @@ export const getDraftClientIds = query({
   handler: async (ctx) => {
     const currentUser = await requireAuth(ctx, "team");
 
-    let logs;
+    let rounds;
     if (currentUser.role === "admin") {
-      logs = await ctx.db.query("generationLogs").collect();
+      rounds = await ctx.db.query("disputeRounds").collect();
     } else {
-      logs = await ctx.db
-        .query("generationLogs")
-        .withIndex("by_user", (q) => q.eq("userId", currentUser._id))
+      rounds = await ctx.db
+        .query("disputeRounds")
+        .withIndex("by_generated_by", (q) => q.eq("generatedByUserId", currentUser._id))
         .collect();
     }
 
     const draftClientIds = new Set<string>();
-    for (const log of logs) {
-      if (!log.downloadedAt) {
-        draftClientIds.add(log.clientId);
+    for (const round of rounds) {
+      if (!round.downloadedAt) {
+        draftClientIds.add(round.clientId);
       }
     }
 
     return [...draftClientIds];
   },
 });
-

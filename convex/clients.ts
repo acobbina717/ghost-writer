@@ -5,6 +5,7 @@ import { requireAuth } from "./lib/auth";
 import { isValidEmail, isValidPhone, isValidSSN, isValidZip, isValidDOB } from "./lib/validations";
 import { DISPUTE_TYPES, VALID_CRA_TARGETS, VALID_US_STATES, PURGE_WARNING_DAYS, PURGE_DANGER_DAYS, getSchemaGroupForType, getValidFieldKeys } from "./constants";
 import { Doc, Id } from "./_generated/dataModel";
+import { allItemsResolved, buildCarryoverItems } from "./lib/disputeRoundLifecycle";
 
 // =============================================================================
 // VALIDATION
@@ -61,6 +62,94 @@ function getAlertLevel(daysActive: number): "none" | "warning" | "danger" {
   return "none";
 }
 
+type RoundStatus = Doc<"disputeRoundItems">["status"];
+
+async function getRoundItems(ctx: QueryCtx | MutationCtx, roundId: Id<"disputeRounds">) {
+  return await ctx.db
+    .query("disputeRoundItems")
+    .withIndex("by_round", (q) => q.eq("disputeRoundId", roundId))
+    .collect();
+}
+
+async function closeRoundIfResolved(ctx: MutationCtx, roundId: Id<"disputeRounds">) {
+  const round = await ctx.db.get(roundId);
+  if (!round || round.closedAt) return;
+
+  const roundItems = await getRoundItems(ctx, roundId);
+  if (allItemsResolved(roundItems)) {
+    await ctx.db.patch(roundId, { closedAt: Date.now() });
+  }
+}
+
+async function getEnrichedRound(ctx: QueryCtx | MutationCtx, round: Doc<"disputeRounds">) {
+  const roundItems = await getRoundItems(ctx, round._id);
+  const items = [];
+  for (const roundItem of roundItems) {
+    const disputeItem = await ctx.db.get(roundItem.disputeItemId);
+    if (!disputeItem) continue;
+    items.push({
+      ...roundItem,
+      disputeItem,
+    });
+  }
+
+  const statusCounts = {
+    pending: roundItems.filter((item) => item.status === "pending").length,
+    deleted: roundItems.filter((item) => item.status === "deleted").length,
+    updated: roundItems.filter((item) => item.status === "updated").length,
+    verified: roundItems.filter((item) => item.status === "verified").length,
+  };
+
+  return {
+    ...round,
+    items,
+    statusCounts,
+    hasVerifiedItems: statusCounts.verified > 0,
+    carryoverDisputeItemIds: buildCarryoverItems(roundItems).map((item) => item.disputeItemId),
+    pendingCount: statusCounts.pending,
+    isClosed: Boolean(round.closedAt),
+  };
+}
+
+async function getLatestRoundState(
+  ctx: QueryCtx | MutationCtx,
+  disputeItemId: Id<"disputeItems">
+): Promise<{ currentRound: number; status: RoundStatus; roundItemId?: Id<"disputeRoundItems"> }> {
+  const roundItems = await ctx.db
+    .query("disputeRoundItems")
+    .withIndex("by_dispute_item", (q) => q.eq("disputeItemId", disputeItemId))
+    .collect();
+
+  if (roundItems.length === 0) {
+    return { currentRound: 1, status: "pending" };
+  }
+
+  const states = await Promise.all(
+    roundItems.map(async (roundItem) => {
+      const round = await ctx.db.get(roundItem.disputeRoundId);
+      return round ? { roundItem, round } : null;
+    })
+  );
+  const latest = states
+    .filter((state): state is NonNullable<typeof state> => state !== null)
+    .sort((a, b) => b.round.roundNumber - a.round.roundNumber || b.round.startedAt - a.round.startedAt)[0];
+
+  if (!latest) {
+    return { currentRound: 1, status: "pending" };
+  }
+
+  return {
+    currentRound: latest.round.roundNumber,
+    status: latest.roundItem.status,
+    roundItemId: latest.roundItem._id,
+  };
+}
+
+async function withLatestRoundState(ctx: QueryCtx | MutationCtx, dispute: Doc<"disputeItems">) {
+  const roundState = await getLatestRoundState(ctx, dispute._id);
+  return { ...dispute, ...roundState };
+}
+
 // =============================================================================
 // QUERIES
 // =============================================================================
@@ -102,18 +191,54 @@ export const getClientsWithDisputes = query({
           ? Math.max(...disputes.map((d) => d.updatedAt))
           : null;
 
+        const disputesWithRoundState = await Promise.all(
+          disputes.map((dispute) => withLatestRoundState(ctx, dispute))
+        );
+
+        const rounds = await ctx.db
+          .query("disputeRounds")
+          .withIndex("by_client", (q) => q.eq("clientId", client._id))
+          .collect();
+
+        let hasActionableRound = false;
+        let oldestOpenRoundStartedAt: number | null = null;
+        for (const round of rounds) {
+          const roundItems = await getRoundItems(ctx, round._id);
+          const pendingCount = roundItems.filter((item) => item.status === "pending").length;
+          const verifiedCount = roundItems.filter((item) => item.status === "verified").length;
+
+          if (round.closedAt && verifiedCount > 0) {
+            hasActionableRound = true;
+          }
+          if (!round.closedAt && pendingCount > 0) {
+            oldestOpenRoundStartedAt =
+              oldestOpenRoundStartedAt === null
+                ? round.startedAt
+                : Math.min(oldestOpenRoundStartedAt, round.startedAt);
+          }
+        }
+
         return {
           ...client,
           daysActive,
           totalDisputes: disputes.length,
-          pendingDisputes: disputes.filter((d) => d.status === "pending").length,
+          pendingDisputes: disputesWithRoundState.filter((d) => d.status === "pending").length,
           alertLevel: getAlertLevel(daysActive),
           lastDisputeUpdatedAt,
+          hasActionableRound,
+          oldestOpenRoundStartedAt,
         };
       })
     );
 
-    return clientsWithDisputes;
+    return clientsWithDisputes.sort((a, b) => {
+      if (a.hasActionableRound !== b.hasActionableRound) {
+        return a.hasActionableRound ? -1 : 1;
+      }
+      const aStarted = a.oldestOpenRoundStartedAt ?? Number.POSITIVE_INFINITY;
+      const bStarted = b.oldestOpenRoundStartedAt ?? Number.POSITIVE_INFINITY;
+      return aStarted - bStarted || b.createdAt - a.createdAt;
+    });
   },
 });
 
@@ -151,7 +276,33 @@ export const getDisputeItemsByClient = query({
       .order("desc")
       .collect();
 
-    return disputes;
+    return await Promise.all(
+      disputes.map((dispute) => withLatestRoundState(ctx, dispute))
+    );
+  },
+});
+
+/**
+ * Get dispute rounds for a client, enriched with round items and tradeline data.
+ * The client UI groups these by CRA and schema group to show independent tracks.
+ */
+export const getDisputeRoundsByClient = query({
+  args: { clientId: v.id("clients") },
+  handler: async (ctx, args) => {
+    const currentUser = await requireAuth(ctx, "team");
+    await requireClientAccess(ctx, currentUser, args.clientId);
+
+    const rounds = await ctx.db
+      .query("disputeRounds")
+      .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
+      .collect();
+
+    const enriched = await Promise.all(rounds.map((round) => getEnrichedRound(ctx, round)));
+    return enriched.sort((a, b) =>
+      a.craTarget.localeCompare(b.craTarget) ||
+      a.schemaGroup.localeCompare(b.schemaGroup) ||
+      b.roundNumber - a.roundNumber
+    );
   },
 });
 
@@ -186,9 +337,13 @@ export const getClientStats = query({
         .withIndex("by_client", (q) => q.eq("clientId", client._id))
         .collect();
 
-      pendingItems += disputes.filter((d) => d.status === "pending").length;
-      totalRemoved += disputes.filter((d) => d.status === "removed").length;
-      totalResolved += disputes.filter((d) => d.status !== "pending").length;
+      const disputesWithRoundState = await Promise.all(
+        disputes.map((dispute) => withLatestRoundState(ctx, dispute))
+      );
+
+      pendingItems += disputesWithRoundState.filter((d) => d.status === "pending").length;
+      totalRemoved += disputesWithRoundState.filter((d) => d.status === "deleted" || d.status === "updated").length;
+      totalResolved += disputesWithRoundState.filter((d) => d.status !== "pending").length;
       
       const daysActive = calculateDaysActive(client.createdAt);
       if (getAlertLevel(daysActive) !== "none") {
@@ -303,7 +458,7 @@ export const updateClient = mutation({
 });
 
 /**
- * Delete a client (manual cascade to disputeItems and generationLogs)
+ * Delete a client (manual cascade to disputeItems, disputeRoundItems, and disputeRounds)
  */
 export const deleteClient = mutation({
   args: { clientId: v.id("clients") },
@@ -331,18 +486,29 @@ export const deleteClient = mutation({
       createdAt: Date.now(),
     });
 
+    // Manual cascade: delete dispute round items connected to this client's items
+    for (const dispute of disputes) {
+      const roundItems = await ctx.db
+        .query("disputeRoundItems")
+        .withIndex("by_dispute_item", (q) => q.eq("disputeItemId", dispute._id))
+        .collect();
+      for (const roundItem of roundItems) {
+        await ctx.db.delete(roundItem._id);
+      }
+    }
+
+    // Manual cascade: delete dispute rounds
+    const rounds = await ctx.db
+      .query("disputeRounds")
+      .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
+      .collect();
+    for (const round of rounds) {
+      await ctx.db.delete(round._id);
+    }
+
     // Manual cascade: delete dispute items
     for (const dispute of disputes) {
       await ctx.db.delete(dispute._id);
-    }
-
-    // Manual cascade: delete generation logs
-    const genLogs = await ctx.db
-      .query("generationLogs")
-      .withIndex("by_client", (q) => q.eq("clientId", args.clientId))
-      .collect();
-    for (const log of genLogs) {
-      await ctx.db.delete(log._id);
     }
 
     // Delete the client
@@ -382,8 +548,6 @@ export const createDisputeItem = mutation({
     const now = Date.now();
     const disputeId = await ctx.db.insert("disputeItems", {
       ...args,
-      currentRound: 1,
-      status: "pending",
       createdAt: now,
       updatedAt: now,
     });
@@ -468,8 +632,6 @@ export const createDisputeItems = mutation({
         clientId: args.clientId,
         disputeType: item.disputeType,
         craTarget: item.craTarget,
-        currentRound: 1,
-        status: "pending" as const,
         createdAt: now,
         updatedAt: now,
       };
@@ -538,7 +700,7 @@ export const updateDisputeItem = mutation({
 export const bulkUpdateDisputeStatus = mutation({
   args: {
     disputeIds: v.array(v.id("disputeItems")),
-    status: v.union(v.literal("pending"), v.literal("removed"), v.literal("verified"), v.literal("no_change")),
+    status: v.union(v.literal("pending"), v.literal("deleted"), v.literal("updated"), v.literal("verified")),
   },
   handler: async (ctx, args) => {
     const currentUser = await requireAuth(ctx, "team");
@@ -551,18 +713,62 @@ export const bulkUpdateDisputeStatus = mutation({
       const dispute = await ctx.db.get(disputeId);
       if (!dispute) throw new Error(`Dispute item ${disputeId} not found`);
       await requireClientAccess(ctx, currentUser, dispute.clientId);
-      disputes.push({ disputeId, dispute });
+      const roundState = await getLatestRoundState(ctx, disputeId);
+      if (!roundState.roundItemId) {
+        throw new Error("Generate a letter before updating dispute status");
+      }
+      disputes.push({ disputeId, dispute, roundItemId: roundState.roundItemId });
     }
 
     // Apply changes only after all validation passes
     const now = Date.now();
     let updatedCount = 0;
-    for (const { disputeId } of disputes) {
-      await ctx.db.patch(disputeId, { status: args.status, updatedAt: now });
+    for (const { disputeId, roundItemId } of disputes) {
+      await ctx.db.patch(roundItemId, { status: args.status });
+      await ctx.db.patch(disputeId, { updatedAt: now });
       updatedCount++;
     }
 
+    const touchedRoundIds = new Set(disputes.map(({ roundItemId }) => roundItemId));
+    for (const roundItemId of touchedRoundIds) {
+      const roundItem = await ctx.db.get(roundItemId);
+      if (roundItem) {
+        await closeRoundIfResolved(ctx, roundItem.disputeRoundId);
+      }
+    }
+
     return updatedCount;
+  },
+});
+
+/**
+ * Update a status for one item within a specific dispute round.
+ * This is the lifecycle-native mutation used by the grouped round UI.
+ */
+export const updateDisputeRoundItemStatus = mutation({
+  args: {
+    roundItemId: v.id("disputeRoundItems"),
+    status: v.union(v.literal("pending"), v.literal("deleted"), v.literal("updated"), v.literal("verified")),
+  },
+  handler: async (ctx, args) => {
+    const currentUser = await requireAuth(ctx, "team");
+
+    const roundItem = await ctx.db.get(args.roundItemId);
+    if (!roundItem) throw new Error("Dispute round item not found");
+
+    const round = await ctx.db.get(roundItem.disputeRoundId);
+    if (!round) throw new Error("Dispute round not found");
+    await requireClientAccess(ctx, currentUser, round.clientId);
+
+    const dispute = await ctx.db.get(roundItem.disputeItemId);
+    if (!dispute) throw new Error("Dispute item not found");
+
+    await ctx.db.patch(args.roundItemId, { status: args.status });
+    await ctx.db.patch(dispute._id, { updatedAt: Date.now() });
+    await closeRoundIfResolved(ctx, round._id);
+
+    const updatedRound = await ctx.db.get(round._id);
+    return updatedRound ? await getEnrichedRound(ctx, updatedRound) : null;
   },
 });
 
@@ -572,7 +778,7 @@ export const bulkUpdateDisputeStatus = mutation({
 export const updateDisputeStatus = mutation({
   args: {
     disputeId: v.id("disputeItems"),
-    status: v.union(v.literal("pending"), v.literal("removed"), v.literal("verified"), v.literal("no_change")),
+    status: v.union(v.literal("pending"), v.literal("deleted"), v.literal("updated"), v.literal("verified")),
   },
   handler: async (ctx, args) => {
     const currentUser = await requireAuth(ctx, "team");
@@ -582,12 +788,20 @@ export const updateDisputeStatus = mutation({
 
     await requireClientAccess(ctx, currentUser, dispute.clientId);
 
-    await ctx.db.patch(args.disputeId, {
-      status: args.status,
-      updatedAt: Date.now(),
-    });
+    const roundState = await getLatestRoundState(ctx, args.disputeId);
+    if (!roundState.roundItemId) {
+      throw new Error("Generate a letter before updating dispute status");
+    }
 
-    return await ctx.db.get(args.disputeId);
+    const roundItem = await ctx.db.get(roundState.roundItemId);
+    if (!roundItem) throw new Error("Dispute round item not found");
+
+    await ctx.db.patch(roundState.roundItemId, { status: args.status });
+    await ctx.db.patch(args.disputeId, { updatedAt: Date.now() });
+    await closeRoundIfResolved(ctx, roundItem.disputeRoundId);
+
+    const updated = await ctx.db.get(args.disputeId);
+    return updated ? await withLatestRoundState(ctx, updated) : null;
   },
 });
 
@@ -604,16 +818,8 @@ export const incrementDisputeRound = mutation({
 
     await requireClientAccess(ctx, currentUser, dispute.clientId);
 
-    if (dispute.currentRound >= 10) {
-      throw new Error("Maximum round limit (10) reached");
-    }
-
-    await ctx.db.patch(args.disputeId, {
-      currentRound: dispute.currentRound + 1,
-      updatedAt: Date.now(),
-    });
-
-    return await ctx.db.get(args.disputeId);
+    // Round creation now requires a generated letter version and happens in logGeneration.
+    // Keep this legacy mutation as a no-op until the lifecycle UI is rebuilt.
+    return await withLatestRoundState(ctx, dispute);
   },
 });
-

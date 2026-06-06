@@ -11,14 +11,56 @@ import type { Doc, Id } from "../../convex/_generated/dataModel";
 export type ConvexUser = Doc<"users">;
 export type ConvexClient = Doc<"clients">;
 export type ConvexDisputeItem = Doc<"disputeItems">;
+export type ConvexDisputeRound = Doc<"disputeRounds">;
+export type ConvexDisputeRoundItem = Doc<"disputeRoundItems">;
 export type ConvexLetter = Doc<"letters">;
+export interface LetterWithContent extends ConvexLetter {
+  content: string;
+  latestVersionId: Id<"letterVersions"> | null;
+  latestPublishedContent?: string;
+  latestVersionNumber?: number | null;
+}
+
+export interface PublishedLetterVersionOption {
+  _id: Id<"letters">;
+  letterVersionId: Id<"letterVersions">;
+  title: string;
+  versionNumber: number;
+  content: string;
+  disputeTypes: string[];
+  applicableCRAs: string[];
+  maxDisputeItems?: number;
+  publishedAt?: number;
+  successRate: number | null;
+  resolvedItemCount: number;
+  totalItemCount: number;
+}
 
 // Re-export Id type for convenience
 export type { Id };
 
 // Derived union types from schema
 export type UserRole = ConvexUser["role"];
-export type DisputeStatus = ConvexDisputeItem["status"];
+export type DisputeStatus = ConvexDisputeRoundItem["status"];
+
+export interface DisputeItemWithRoundState extends ConvexDisputeItem {
+  currentRound: number;
+  status: DisputeStatus;
+  roundItemId?: Id<"disputeRoundItems">;
+}
+
+export interface DisputeRoundItemWithDispute extends ConvexDisputeRoundItem {
+  disputeItem: ConvexDisputeItem;
+}
+
+export interface DisputeRoundWithItems extends ConvexDisputeRound {
+  items: DisputeRoundItemWithDispute[];
+  statusCounts: Record<DisputeStatus, number>;
+  hasVerifiedItems: boolean;
+  carryoverDisputeItemIds: Id<"disputeItems">[];
+  pendingCount: number;
+  isClosed: boolean;
+}
 
 // Alert level for client PII purge warnings
 export type AlertLevel = "none" | "warning" | "danger";
@@ -30,11 +72,16 @@ export interface ClientWithDisputes extends ConvexClient {
   pendingDisputes: number;
   alertLevel: AlertLevel;
   lastDisputeUpdatedAt: number | null;
+  hasActionableRound: boolean;
+  oldestOpenRoundStartedAt: number | null;
 }
 
 // Per-CRA success rate breakdown
 export interface CraSuccessStats {
-  removed: number;
+  deleted?: number;
+  updated?: number;
+  successes?: number;
+  removed?: number;
   resolved: number;
   rate: number | null;
 }

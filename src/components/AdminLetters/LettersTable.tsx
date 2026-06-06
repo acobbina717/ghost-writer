@@ -2,7 +2,7 @@
 
 import { Table, Group, Text, Badge, ActionIcon, Tooltip, Card, Progress, Stack } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { IconEdit, IconTrash } from '@tabler/icons-react';
+import { IconArchive, IconEdit } from '@tabler/icons-react';
 import { useRouter } from 'next/navigation';
 import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
@@ -35,24 +35,24 @@ function getSuccessColor(rate: number | null): string {
 
 export function LettersTable({ letters, templateStats }: LettersTableProps) {
   const router = useRouter();
-  const deleteLetter = useMutation(api.letters.deleteLetter);
+  const archiveLetter = useMutation(api.letters.deleteLetter);
 
-  const handleDelete = async (letterId: string, letterTitle: string) => {
-    if (!confirm(`Are you sure you want to delete "${letterTitle}"?`)) {
+  const handleArchive = async (letterId: string, letterTitle: string) => {
+    if (!confirm(`Archive "${letterTitle}"? It will be removed from the specialist picker.`)) {
       return;
     }
 
     try {
-      await deleteLetter({ id: letterId as Id<"letters"> });
+      await archiveLetter({ id: letterId as Id<"letters"> });
       notifications.show({
-        title: 'Letter Deleted',
-        message: `"${letterTitle}" has been deleted.`,
+        title: 'Letter Archived',
+        message: `"${letterTitle}" has been archived.`,
         color: 'orange',
       });
     } catch (error) {
       notifications.show({
         title: 'Error',
-        message: error instanceof Error ? error.message : 'Failed to delete letter',
+        message: error instanceof Error ? error.message : 'Failed to archive letter',
         color: 'red',
       });
     }
@@ -143,13 +143,13 @@ export function LettersTable({ letters, templateStats }: LettersTableProps) {
                           <IconEdit size={16} />
                         </ActionIcon>
                       </Tooltip>
-                      <Tooltip label="Delete Letter">
+                      <Tooltip label="Archive">
                         <ActionIcon
                           variant="light"
                           color="red"
-                          onClick={() => handleDelete(letter._id, letter.title)}
+                          onClick={() => handleArchive(letter._id, letter.title)}
                         >
-                          <IconTrash size={16} />
+                          <IconArchive size={16} />
                         </ActionIcon>
                       </Tooltip>
                     </Group>

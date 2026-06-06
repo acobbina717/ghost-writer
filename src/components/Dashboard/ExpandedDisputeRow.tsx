@@ -3,12 +3,12 @@
 import { Table, Badge, Text, Group, ThemeIcon, Box, Loader, Center, Button } from '@mantine/core';
 import { IconCircle, IconExternalLink } from '@tabler/icons-react';
 import Link from 'next/link';
-import type { ConvexDisputeItem } from '@/lib/convex-types';
+import type { DisputeItemWithRoundState } from '@/lib/convex-types';
 import { getCraInfo, DISPUTE_STATUS_COLORS } from '@/lib/constants';
 import { FW } from '@/theme/ghost-theme';
 
 interface ExpandedDisputeRowProps {
-  items: ConvexDisputeItem[];
+  items: DisputeItemWithRoundState[];
   isLoading?: boolean;
   clientId: string;
 }
@@ -114,4 +114,3 @@ export function ExpandedDisputeRow({ items, isLoading, clientId }: ExpandedDispu
     </Box>
   );
 }
-

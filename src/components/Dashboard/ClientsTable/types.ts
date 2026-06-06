@@ -1,4 +1,4 @@
-import type { ClientWithDisputes, ConvexDisputeItem } from '@/lib/convex-types';
+import type { ClientWithDisputes, DisputeItemWithRoundState } from '@/lib/convex-types';
 
 
 export interface ClientsTableProps {
@@ -9,5 +9,5 @@ export interface ClientsTableProps {
 
 export type DisputeItemsCache = Record<
   string,
-  { items: ConvexDisputeItem[]; loading: boolean }
+  { items: DisputeItemWithRoundState[]; loading: boolean }
 >;

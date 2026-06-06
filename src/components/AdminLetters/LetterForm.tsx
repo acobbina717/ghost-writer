@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ActionIcon,
@@ -19,17 +19,19 @@ import {
   NumberInput,
   Button,
   Group,
+  Modal,
   Paper,
+  Select,
 } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { IconArrowLeft, IconCheck, IconDeviceFloppy, IconFlask, IconEdit, IconEye, IconSunglasses, IconTags, IconChevronDown, IconChevronUp } from '@tabler/icons-react';
-import { useMutation } from 'convex/react';
+import { IconArrowLeft, IconCheck, IconDeviceFloppy, IconFlask, IconEdit, IconEye, IconSunglasses, IconTags, IconChevronDown, IconChevronUp, IconUpload } from '@tabler/icons-react';
+import { useMutation, useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { TiptapEditor, SmartTagsSidebar } from '@/components/TiptapEditor';
 import { LAYOUT, Z, FW } from '@/theme/ghost-theme';
-import type { ConvexLetter } from '@/lib/convex-types';
+import type { LetterWithContent } from '@/lib/convex-types';
 import { hydrateTemplate, findUnresolvedTags } from '@/lib/hydrateTemplate';
 import { wrapHtmlForPreview } from '@/lib/pdf-utils';
 import {
@@ -53,7 +55,7 @@ function getFilteredDisputeTypes(selected: string[]): string[] {
 
 interface LetterFormProps {
   mode: 'create' | 'edit';
-  letter?: ConvexLetter;
+  letter?: LetterWithContent;
 }
 
 export function LetterForm({ mode, letter }: LetterFormProps) {
@@ -61,6 +63,12 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const createLetter = useMutation(api.letters.createLetter);
   const updateLetter = useMutation(api.letters.updateLetter);
+  const publishLetterDraft = useMutation(api.letters.publishLetterDraft);
+  const unpublishLetterVersion = useMutation(api.letters.unpublishLetterVersion);
+  const letterVersions = useQuery(
+    api.letters.getLetterVersions,
+    mode === 'edit' && letter ? { letterId: letter._id as Id<"letters"> } : 'skip',
+  );
 
   // Form state
   const [title, setTitle] = useState(letter?.title || '');
@@ -74,6 +82,17 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
   const [maxDisputeItems, setMaxDisputeItems] = useState<number | undefined>(
     (letter?.maxDisputeItems as number | undefined) ?? undefined
   );
+  const [lastSavedSnapshot, setLastSavedSnapshot] = useState(() => getDraftSnapshot({
+    title: letter?.title || '',
+    content: letter?.content || '',
+    disputeTypes: (letter?.disputeTypes as string[]) || [],
+    applicableCRAs: (letter?.applicableCRAs as string[]) || [],
+    maxDisputeItems: (letter?.maxDisputeItems as number | undefined) ?? undefined,
+  }));
+  const [diffOpened, { open: openDiff, close: closeDiff }] = useDisclosure(false);
+  const [newVersionPromptOpened, { open: openNewVersionPrompt, close: closeNewVersionPrompt }] = useDisclosure(false);
+  const [leftVersionId, setLeftVersionId] = useState<string | null>(null);
+  const [rightVersionId, setRightVersionId] = useState<string | null>(null);
 
   // Editor instance ref for SmartTagsSidebar
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
@@ -99,6 +118,25 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
 
   const { dimPreview, toggle: toggleEyeComfort, filterStyle: eyeComfortFilter } = useEyeComfort();
   const livePreviewHtml = useLivePreview(content, disputeTypes);
+  const currentSnapshot = getDraftSnapshot({ title, content, disputeTypes, applicableCRAs, maxDisputeItems });
+  const hasUnsavedChanges = currentSnapshot !== lastSavedSnapshot;
+  const publishedVersions = useMemo(
+    () => (letterVersions ?? []).filter((version) => version.status === 'published'),
+    [letterVersions],
+  );
+  const versionOptions = useMemo(
+    () => publishedVersions.map((version) => ({
+      value: version._id,
+      label: `v${version.versionNumber}`,
+    })),
+    [publishedVersions],
+  );
+  const leftVersion = publishedVersions.find((version) => version._id === leftVersionId) ?? publishedVersions[0];
+  const rightVersion = publishedVersions.find((version) => version._id === rightVersionId) ?? publishedVersions[publishedVersions.length - 1];
+  const diffSegments = useMemo(
+    () => buildWordDiff(stripHtml(leftVersion?.content ?? ''), stripHtml(rightVersion?.content ?? '')),
+    [leftVersion?.content, rightVersion?.content],
+  );
   const isDesktop = useMediaQuery('(min-width: 75em)') ?? true;
   const [mobileView, setMobileView] = useState<string>('editor');
 
@@ -110,6 +148,24 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
 
   // Collapse state for horizontal tags strip on narrow screens
   const [tagsExpanded, { toggle: toggleTags }] = useDisclosure(false);
+
+  useEffect(() => {
+    if (publishedVersions.length > 0) {
+      setLeftVersionId((current) => current ?? publishedVersions[0]._id);
+      setRightVersionId((current) => current ?? publishedVersions[publishedVersions.length - 1]._id);
+    }
+  }, [publishedVersions]);
+
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnsavedChanges) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   const handleTestGeneration = () => {
     if (!content.trim() || content === '<p></p>') {
@@ -138,24 +194,28 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
     }
   };
 
-  const handleSubmit = async () => {
+  const validateSettings = (requireContent: boolean) => {
     if (!title.trim()) {
       notifications.show({ title: 'Validation Error', message: 'Please enter a title for the letter.', color: 'red' });
-      return;
+      return false;
     }
-    if (!content.trim() || content === '<p></p>') {
+    if (requireContent && (!content.trim() || content === '<p></p>')) {
       notifications.show({ title: 'Validation Error', message: 'Please enter content for the letter.', color: 'red' });
-      return;
+      return false;
     }
     if (disputeTypes.length === 0) {
       notifications.show({ title: 'Validation Error', message: 'Please select at least one dispute type.', color: 'red' });
-      return;
+      return false;
     }
     if (applicableCRAs.length === 0) {
       notifications.show({ title: 'Validation Error', message: 'Please select at least one CRA.', color: 'red' });
-      return;
+      return false;
     }
+    return true;
+  };
 
+  const saveDraft = async () => {
+    if (!validateSettings(false)) return null;
     setIsSubmitting(true);
 
     try {
@@ -168,22 +228,110 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
       };
 
       if (mode === 'create') {
-        await createLetter(letterData);
-        notifications.show({ title: 'Letter Created', message: `"${title}" has been created.`, color: 'green' });
+        const createdLetter = await createLetter(letterData);
+        setLastSavedSnapshot(getDraftSnapshot(letterData));
+        notifications.show({ title: 'Draft Saved', message: `"${title}" has been saved as a draft.`, color: 'green' });
+        return createdLetter?._id as Id<"letters"> | undefined;
       } else if (letter) {
         await updateLetter({ ...letterData, id: letter._id as Id<"letters"> });
-        notifications.show({ title: 'Letter Updated', message: `"${title}" has been updated.`, color: 'green' });
+        setLastSavedSnapshot(getDraftSnapshot(letterData));
+        notifications.show({ title: 'Draft Saved', message: `"${title}" has been saved as a draft.`, color: 'green' });
+        return letter._id as Id<"letters">;
       }
-
-      router.push('/admin/letters');
+      return null;
     } catch (error) {
       notifications.show({
         title: 'Error',
-        message: error instanceof Error ? error.message : 'Failed to save letter',
+        message: error instanceof Error ? error.message : 'Failed to save draft',
+        color: 'red',
+      });
+      return null;
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    const savedId = await saveDraft();
+    if (mode === 'create' && savedId) {
+      router.push(`/admin/letters/${savedId}`);
+    }
+  };
+
+  const handlePublish = async () => {
+    if (!validateSettings(true)) return;
+
+    setIsSubmitting(true);
+    try {
+      const letterData = {
+        title: title.trim(),
+        content,
+        disputeTypes,
+        applicableCRAs,
+        maxDisputeItems: maxDisputeItems ?? undefined,
+      };
+      const targetId = mode === 'create'
+        ? (await createLetter(letterData))?._id as Id<"letters"> | undefined
+        : letter?._id as Id<"letters"> | undefined;
+      if (!targetId) throw new Error('Letter not found');
+      if (mode === 'edit') {
+        await updateLetter({ ...letterData, id: targetId });
+      }
+      const publishedVersion = await publishLetterDraft({ id: targetId });
+      notifications.show({
+        title: 'Version Published',
+        message: `"${title}" v${publishedVersion?.versionNumber ?? ''} is now available to specialists.`,
+        color: 'green',
+      });
+      const blankSnapshot = getDraftSnapshot({ ...letterData, content: '' });
+      setContent('');
+      setLastSavedSnapshot(blankSnapshot);
+      if (mode === 'create') {
+        router.push(`/admin/letters/${targetId}`);
+      }
+    } catch (error) {
+      notifications.show({
+        title: 'Error',
+        message: error instanceof Error ? error.message : 'Failed to publish version',
         color: 'red',
       });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleUnpublish = async (versionId: Id<"letterVersions">, versionContent: string) => {
+    try {
+      await unpublishLetterVersion({ versionId });
+      const nextSnapshot = getDraftSnapshot({ title, content: versionContent, disputeTypes, applicableCRAs, maxDisputeItems });
+      setContent(versionContent);
+      setLastSavedSnapshot(nextSnapshot);
+      notifications.show({ title: 'Version Unpublished', message: 'The version is back in draft editing.', color: 'green' });
+    } catch (error) {
+      notifications.show({
+        title: 'Cannot Unpublish',
+        message: error instanceof Error ? error.message : 'Failed to unpublish version',
+        color: 'red',
+        autoClose: 9000,
+      });
+    }
+  };
+
+  const handleCancel = () => {
+    if (hasUnsavedChanges && !confirm('You have unsaved draft changes. Leave without saving?')) return;
+    router.push('/admin/letters');
+  };
+
+  const startBlankVersion = () => {
+    setContent('');
+    closeNewVersionPrompt();
+  };
+
+  const handleCreateNewVersion = () => {
+    if (publishedVersions.length > 0) {
+      openNewVersionPrompt();
+    } else {
+      startBlankVersion();
     }
   };
 
@@ -205,10 +353,20 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
           <Button
             variant="subtle"
             leftSection={<IconArrowLeft size={16} />}
-            onClick={() => router.push('/admin/letters')}
+            onClick={handleCancel}
           >
             Cancel
           </Button>
+          {mode === 'edit' && (
+            <>
+              <Button variant="light" leftSection={<IconEdit size={16} />} onClick={handleCreateNewVersion}>
+                Create New Version
+              </Button>
+              <Button variant="light" leftSection={<IconEye size={16} />} onClick={openDiff} disabled={publishedVersions.length < 2}>
+                Compare Versions
+              </Button>
+            </>
+          )}
           <Button
             variant="light"
             leftSection={<IconFlask size={16} />}
@@ -217,11 +375,19 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
             Test Generation
           </Button>
           <Button
+            variant="light"
             leftSection={<IconDeviceFloppy size={16} />}
             loading={isSubmitting}
-            onClick={handleSubmit}
+            onClick={handleSaveDraft}
           >
-            {mode === 'create' ? 'Create Letter' : 'Save Changes'}
+            Save Draft
+          </Button>
+          <Button
+            leftSection={<IconUpload size={16} />}
+            loading={isSubmitting}
+            onClick={handlePublish}
+          >
+            Publish Version
           </Button>
         </Group>
       </Group>
@@ -265,11 +431,46 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
             max={20}
             w={280}
           />
+          {mode === 'edit' && (
+            <Stack gap="xs">
+              <Text fw={FW.HEADING} size="sm">Published Versions</Text>
+              {publishedVersions.length === 0 ? (
+                <Text size="sm" c="dimmed">No published versions yet.</Text>
+              ) : (
+                <Group gap="xs">
+                  {publishedVersions.map((version) => (
+                    <Badge
+                      key={version._id}
+                      variant="light"
+                      rightSection={
+                        <button
+                          type="button"
+                          onClick={() => handleUnpublish(version._id as Id<"letterVersions">, version.content)}
+                          style={{
+                            border: 0,
+                            background: 'transparent',
+                            cursor: 'pointer',
+                            padding: 0,
+                            color: 'inherit',
+                            font: 'inherit',
+                          }}
+                        >
+                          Unpublish
+                        </button>
+                      }
+                    >
+                      v{version.versionNumber}
+                    </Badge>
+                  ))}
+                </Group>
+              )}
+            </Stack>
+          )}
         </Stack>
       </Paper>
 
       {/* Desk layout: Editor (with gutter tags) + Preview */}
-      <Grid gutter="lg" style={{ flex: 1, minHeight: 0, paddingBottom: isDesktop ? undefined : LAYOUT.MOBILE_NAV_HEIGHT }}>
+      <Grid style={{ flex: 1, minHeight: 0, paddingBottom: isDesktop ? undefined : LAYOUT.MOBILE_NAV_HEIGHT }}>
         {/* LEFT: Desk area (smart tags gutter + paper) */}
         <Grid.Col
           span={{ base: 12, lg: 7 }}
@@ -293,7 +494,7 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
                   >
                     Smart Tags
                   </Button>
-                  <Collapse in={tagsExpanded}>
+                  <Collapse expanded={tagsExpanded}>
                     <SmartTagsSidebar
                       editor={editorInstance}
                       disputeTypes={disputeTypes}
@@ -418,6 +619,51 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
           />
         </Paper>
       )}
+
+      <Modal opened={newVersionPromptOpened} onClose={closeNewVersionPrompt} title="Create New Version" centered>
+        <Stack gap="md">
+          <Text size="sm">Start blank, or review prior versions first.</Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={startBlankVersion}>Skip, start blank</Button>
+            <Button onClick={() => { closeNewVersionPrompt(); openDiff(); setContent(''); }}>Review Diff</Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={diffOpened} onClose={closeDiff} title="Compare versions" fullScreen>
+        <Stack gap="md">
+          <Group>
+            <Select
+              label="From"
+              data={versionOptions}
+              value={leftVersion?._id ?? null}
+              onChange={setLeftVersionId}
+              style={{ width: 160 }}
+            />
+            <Select
+              label="To"
+              data={versionOptions}
+              value={rightVersion?._id ?? null}
+              onChange={setRightVersionId}
+              style={{ width: 160 }}
+            />
+          </Group>
+          <Paper withBorder p="lg" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>
+            {diffSegments.map((segment, index) => (
+              <Text
+                key={`${segment.value}-${index}`}
+                span
+                c={segment.type === 'removed' ? 'red' : segment.type === 'added' ? 'green' : undefined}
+                bg={segment.type === 'removed' ? 'red.0' : segment.type === 'added' ? 'green.0' : undefined}
+                td={segment.type === 'removed' ? 'line-through' : undefined}
+                mx={2}
+              >
+                {segment.type === 'removed' ? '- ' : segment.type === 'added' ? '+ ' : ''}{segment.value}
+              </Text>
+            ))}
+          </Paper>
+        </Stack>
+      </Modal>
     </Stack>
   );
 }
@@ -430,4 +676,67 @@ function useLivePreview(content: string, disputeTypes: string[]) {
     const hydrated = hydrateTemplate(content, sampleData);
     return wrapHtmlForPreview(hydrated, true);
   }, [content, disputeTypes]);
+}
+
+function getDraftSnapshot(data: {
+  title: string;
+  content: string;
+  disputeTypes: string[];
+  applicableCRAs: string[];
+  maxDisputeItems?: number;
+}) {
+  return JSON.stringify({
+    title: data.title,
+    content: data.content,
+    disputeTypes: [...data.disputeTypes].sort(),
+    applicableCRAs: [...data.applicableCRAs].sort(),
+    maxDisputeItems: data.maxDisputeItems ?? null,
+  });
+}
+
+function stripHtml(html: string) {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|li)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+type DiffSegment = { type: 'same' | 'added' | 'removed'; value: string };
+
+function buildWordDiff(left: string, right: string): DiffSegment[] {
+  const a = left.split(/\s+/).filter(Boolean);
+  const b = right.split(/\s+/).filter(Boolean);
+  const dp = Array.from({ length: a.length + 1 }, () => Array<number>(b.length + 1).fill(0));
+
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  const segments: DiffSegment[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      segments.push({ type: 'same', value: `${a[i]} ` });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      segments.push({ type: 'removed', value: `${a[i]} ` });
+      i++;
+    } else {
+      segments.push({ type: 'added', value: `${b[j]} ` });
+      j++;
+    }
+  }
+  while (i < a.length) segments.push({ type: 'removed', value: `${a[i++]} ` });
+  while (j < b.length) segments.push({ type: 'added', value: `${b[j++]} ` });
+  return segments;
 }

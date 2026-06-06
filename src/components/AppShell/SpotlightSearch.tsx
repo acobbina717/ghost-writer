@@ -19,7 +19,6 @@ import {
 import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { Text, Group, ActionIcon, UnstyledButton, rem, Kbd } from '@mantine/core';
-import { Id } from '../../../convex/_generated/dataModel';
 
 interface SpotlightSearchProps {
   userRole: 'admin' | 'team' | 'pending';
@@ -41,7 +40,7 @@ export function SpotlightSearch({ userRole }: SpotlightSearchProps) {
         id: 'dashboard',
         label: 'Dashboard',
         description: 'View your team overview and to-do list',
-        onClick: () => router.push('/dashboard'),
+        onClick: () => router.push(userRole === 'admin' ? '/admin' : '/dashboard'),
         leftSection: <IconDashboard size={20} stroke={1.5} />,
       },
       {

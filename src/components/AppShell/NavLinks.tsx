@@ -38,9 +38,9 @@ export function NavLinks({ userRole }: NavLinksProps) {
   const items: NavItem[] = [
     {
       label: 'Dashboard',
-      href: '/dashboard',
+      href: isAdmin ? '/admin' : '/dashboard',
       icon: <IconDashboard size={16} stroke={1.5} />,
-      isActive: (p) => p === '/dashboard',
+      isActive: (p) => isAdmin ? p === '/admin' : p === '/dashboard',
     },
     {
       label: 'Clients',

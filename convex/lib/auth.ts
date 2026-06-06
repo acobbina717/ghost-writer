@@ -50,13 +50,13 @@ type AuditAction =
   | "letter_deleted"
   | "letter_generated";
 
-type EntityType = "user" | "client" | "letter" | "disputeItem" | "generation_log";
+type EntityType = "user" | "client" | "letter" | "disputeItem" | "disputeRound" | "letterVersion";
 
 interface AuditLogParams {
   action: AuditAction;
   user: Doc<"users">;
   entityType: EntityType;
-  entityId: Id<"users"> | Id<"clients"> | Id<"letters"> | Id<"disputeItems"> | Id<"generationLogs">;
+  entityId: Id<"users"> | Id<"clients"> | Id<"letters"> | Id<"disputeItems"> | Id<"disputeRounds"> | Id<"letterVersions">;
   metadata?: Record<string, string | number | boolean>;
 }
 
@@ -81,4 +81,3 @@ export async function createAuditLog(
     createdAt: Date.now(),
   });
 }
-

@@ -120,7 +120,11 @@ export const completeOnboarding = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
 
-    if (!VALID_SOCIAL_PLATFORM_VALUES.includes(args.socialPlatform as string)) {
+    if (
+      !VALID_SOCIAL_PLATFORM_VALUES.includes(
+        args.socialPlatform as (typeof VALID_SOCIAL_PLATFORM_VALUES)[number],
+      )
+    ) {
       throw new Error("Invalid social platform");
     }
     if (!args.socialHandle.trim() || args.socialHandle.length > 100) {
@@ -145,7 +149,7 @@ export const completeOnboarding = mutation({
       .query("users")
       .withIndex("by_email", (q) => q.eq("email", userEmail))
       .unique();
-    
+
     if (existingEmail) {
       throw new Error("A user with this email already exists");
     }
@@ -155,14 +159,15 @@ export const completeOnboarding = mutation({
       .query("users")
       .withIndex("by_username", (q) => q.eq("username", username))
       .unique();
-    
+
     if (existingUsername) {
       throw new Error("A user with this username already exists");
     }
 
     // Determine role (lead admin auto-promotion)
     const leadAdminEmail = process.env.LEAD_ADMIN_EMAIL;
-    const isLeadAdmin = leadAdminEmail && 
+    const isLeadAdmin =
+      leadAdminEmail &&
       userEmail.toLowerCase() === leadAdminEmail.toLowerCase();
 
     const role = isLeadAdmin ? "admin" : "pending";
@@ -295,4 +300,3 @@ export const demoteUser = mutation({
     return { success: true };
   },
 });
-

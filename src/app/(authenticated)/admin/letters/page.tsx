@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LinkButton } from '@/components/LinkButton';
 
 export default function AdminLettersPage() {
-  const letters = useQuery(api.letters.getLetters);
+  const letters = useQuery(api.letters.getAdminLetters);
   const templateStats = useQuery(api.letters.getTemplateStats);
 
   if (letters === undefined || templateStats === undefined) {

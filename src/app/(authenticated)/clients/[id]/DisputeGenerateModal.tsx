@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   Modal, Grid, ScrollArea, Stack, Group, Text, Select, Chip, Switch,
-  Tabs, Card, TextInput, ActionIcon, Button, Paper,
+  Tabs, Card, TextInput, ActionIcon, Button, Paper, Badge,
   SegmentedControl, Alert, Center, Tooltip,
 } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
@@ -28,7 +28,8 @@ import {
   type DisputeItemData,
 } from '@/lib/hydrateTemplate';
 import { wrapHtmlForPreview, downloadBase64Pdf } from '@/lib/pdf-utils';
-import type { ConvexLetter, ConvexDisputeItem } from '@/lib/convex-types';
+import type { DisputeItemWithRoundState, PublishedLetterVersionOption } from '@/lib/convex-types';
+import { getExcludedLetterVersionIds } from '../../../../../convex/lib/disputeRoundLifecycle';
 import { SmartTagsReference } from '@/components/SmartTagsReference';
 import { IframePreview } from '@/components/IframePreview';
 import { LAYOUT, Z, FW } from '@/theme/ghost-theme';
@@ -47,8 +48,10 @@ interface DisputeItem {
 export interface PrePopulatedData {
   disputeType: string;
   craTargets: string[];
-  items: ConvexDisputeItem[];
+  items: DisputeItemWithRoundState[];
   currentRound: number;
+  sourceRoundId?: Id<'disputeRounds'>;
+  schemaGroup?: string;
 }
 
 interface DisputeGenerateModalProps {
@@ -68,6 +71,10 @@ function defaultItem(): DisputeItem {
 
 function getCraLabel(cra: string): string {
   return getCraInfo(cra).label;
+}
+
+function formatSuccessRate(rate: number | null): string {
+  return rate === null ? 'No data yet' : `${rate}%`;
 }
 
 /** Convert a DisputeItem (dynamic keys) to a DisputeItemData for hydration */
@@ -95,8 +102,8 @@ export function DisputeGenerateModal({
 }: DisputeGenerateModalProps) {
   // ---- Queries ----
   const client = useQuery(api.clients.getClient, { clientId });
-  const allLetters = useQuery(api.letters.getLetters);
-  const templateStats = useQuery(api.letters.getTemplateStats);
+  const allLetters = useQuery(api.letters.getPublishedLetterVersions);
+  const clientRounds = useQuery(api.clients.getDisputeRoundsByClient, { clientId });
 
   // ---- Derived: dispute types that have at least one letter ----
   const availableDisputeTypes = useMemo(() => {
@@ -121,7 +128,8 @@ export function DisputeGenerateModal({
   const [craTargets, setCraTargets] = useState<string[]>([]);
 
   // ---- Step 3: Template ----
-  const [selectedLetter, setSelectedLetter] = useState<ConvexLetter | null>(null);
+  const [selectedLetter, setSelectedLetter] = useState<PublishedLetterVersionOption | null>(null);
+  const [showPreviouslyUsedLetters, setShowPreviouslyUsedLetters] = useState(false);
 
   // ---- Step 4: Dispute Items ----
   const [perCraMode, setPerCraMode] = useState(false);
@@ -171,6 +179,22 @@ export function DisputeGenerateModal({
     [disputeType],
   );
 
+  const trackRounds = useMemo(() => {
+    if (!clientRounds || !disputeType || selectedCRAs.length !== 1) return [];
+    const currentSchemaGroup =
+      prePopulatedData?.schemaGroup ??
+      getSchemaGroupForType(disputeType)?.group ??
+      disputeType;
+    return clientRounds.filter((round) =>
+      round.craTarget === selectedCRAs[0] && round.schemaGroup === currentSchemaGroup
+    );
+  }, [clientRounds, disputeType, selectedCRAs, prePopulatedData?.schemaGroup]);
+
+  const usedLetterVersionIds = useMemo(
+    () => new Set(getExcludedLetterVersionIds(trackRounds)),
+    [trackRounds],
+  );
+
   // Valid item count
   const validItemCount = useMemo(() => {
     if (!schema) return 0;
@@ -196,9 +220,10 @@ export function DisputeGenerateModal({
       const matchesCRA =
         letter.applicableCRAs.length === 0 ||
         selectedCRAs.some(cra => letter.applicableCRAs.includes(cra));
-      return matchesType && matchesCRA;
+      const wasUsed = usedLetterVersionIds.has(letter.letterVersionId);
+      return matchesType && matchesCRA && (showPreviouslyUsedLetters || !wasUsed);
     });
-  }, [allLetters, disputeType, selectedCRAs]);
+  }, [allLetters, disputeType, selectedCRAs, usedLetterVersionIds, showPreviouslyUsedLetters]);
 
   // Limits
   const maxItems = selectedLetter?.maxDisputeItems as number | undefined;
@@ -259,6 +284,10 @@ export function DisputeGenerateModal({
       setMode('existing');
       setDisputeType(prePopulatedData.disputeType);
       setCraTargets(prePopulatedData.craTargets);
+      setPerCraMode(false);
+      setSelectedLetter(null);
+      setShowPreviouslyUsedLetters(false);
+      setDownloadedCras(new Set());
 
       const items = prePopulatedData.items.map(d => {
         const item: DisputeItem = { id: d._id };
@@ -296,7 +325,7 @@ export function DisputeGenerateModal({
   // Auto-select template when exactly one matches
   useEffect(() => {
     if (matchingTemplates.length === 1 && !selectedLetter) {
-      setSelectedLetter(matchingTemplates[0] as ConvexLetter);
+      setSelectedLetter(matchingTemplates[0] as PublishedLetterVersionOption);
     }
   }, [matchingTemplates, selectedLetter]);
 
@@ -319,6 +348,7 @@ export function DisputeGenerateModal({
     setPerCraMode(false);
     setSelectedLetter(null);
     setCreatedDisputes([]);
+    setShowPreviouslyUsedLetters(false);
     setPendingTypeChange(null);
   };
 
@@ -402,9 +432,9 @@ export function DisputeGenerateModal({
   };
 
   const handleTemplateSelect = (letterId: string) => {
-    const letter = matchingTemplates.find(l => l._id === letterId);
+    const letter = matchingTemplates.find(l => l.letterVersionId === letterId);
     if (letter) {
-      setSelectedLetter(letter as ConvexLetter);
+      setSelectedLetter(letter as PublishedLetterVersionOption);
     }
   };
 
@@ -521,15 +551,21 @@ export function DisputeGenerateModal({
         ? craDisputeIds
         : disputes.map(d => d.id as Id<'disputeItems'>);
 
-      let genLog: { _id: Id<'generationLogs'> } | null = null;
+      let genLog: { _id: Id<'disputeRounds'> } | null = null;
       try {
         genLog = await logGeneration({
           clientId,
           letterId: selectedLetter._id as Id<'letters'>,
+          letterVersionId: selectedLetter.letterVersionId as Id<'letterVersions'>,
           disputeItemIds: disputeIds,
         });
-      } catch {
-        // Non-blocking — download can proceed without the log
+      } catch (err) {
+        notifications.show({
+          title: 'Round Not Created',
+          message: err instanceof Error ? err.message : 'Failed to create the dispute round.',
+          color: 'red',
+        });
+        return;
       }
 
       // Download
@@ -597,6 +633,7 @@ export function DisputeGenerateModal({
     setMobileView('form');
     setPendingTypeChange(null);
     setIsGeneratingPdf(false);
+    setShowPreviouslyUsedLetters(false);
     onClose();
   };
 
@@ -742,16 +779,37 @@ export function DisputeGenerateModal({
 
                 {/* Step 3: Template */}
                 {showTemplate && (
-                  <Select
-                    label="3. LETTER TEMPLATE"
-                    placeholder="Select template"
-                    data={matchingTemplates.map(t => ({ value: t._id, label: t.title }))}
-                    value={selectedLetter?._id || null}
-                    onChange={(val) => handleTemplateSelect(val || '')}
-                    style={{ flex: 1, minWidth: 180, maxWidth: 360 }}
-                    size="xs"
-                    error={matchingTemplates.length === 0 ? 'No templates found' : null}
-                  />
+                  <Stack gap={4} style={{ flex: 1, minWidth: 180, maxWidth: 400 }}>
+                    <Select
+                      label="3. LETTER TEMPLATE"
+                      placeholder="Select template"
+                      data={matchingTemplates.map(t => {
+                        const usedRound = trackRounds.find((round) => round.letterVersionId === t.letterVersionId);
+                        const successLabel = formatSuccessRate(t.successRate);
+                        return {
+                          value: t.letterVersionId,
+                          label: usedRound
+                            ? `${t.title} v${t.versionNumber} - ${successLabel} - Used in Round ${usedRound.roundNumber}`
+                            : `${t.title} v${t.versionNumber} - ${successLabel}`,
+                        };
+                      })}
+                      value={selectedLetter?.letterVersionId || null}
+                      onChange={(val) => handleTemplateSelect(val || '')}
+                      size="xs"
+                      error={matchingTemplates.length === 0 ? 'No templates found' : null}
+                    />
+                    {usedLetterVersionIds.size > 0 && (
+                      <Switch
+                        size="xs"
+                        label="Show previously used letters"
+                        checked={showPreviouslyUsedLetters}
+                        onChange={(event) => {
+                          setShowPreviouslyUsedLetters(event.currentTarget.checked);
+                          setSelectedLetter(null);
+                        }}
+                      />
+                    )}
+                  </Stack>
                 )}
               </Group>
 
@@ -761,10 +819,17 @@ export function DisputeGenerateModal({
                   <Text size="xs" fw={FW.HEADING} c="dimmed">DISPUTE ITEMS</Text>
                   <Text size="sm" fw={FW.HERO}>{validItemCount} / {maxItems || '∞'}</Text>
                 </Stack>
-                {selectedLetter && templateStats?.[selectedLetter._id] && (
+                {selectedLetter && (
                   <Stack gap={0} align="flex-end">
                     <Text size="xs" fw={FW.HEADING} c="dimmed">TEMPLATE SUCCESS</Text>
-                    <Text size="sm" fw={FW.HERO} c="green">{templateStats[selectedLetter._id].successRate}%</Text>
+                    <Group gap="xs">
+                      {usedLetterVersionIds.has(selectedLetter.letterVersionId) && (
+                        <Badge color="yellow" variant="light" size="xs">Previously used</Badge>
+                      )}
+                      <Text size="sm" fw={FW.HERO} c={selectedLetter.successRate === null ? 'dimmed' : 'green'}>
+                        {formatSuccessRate(selectedLetter.successRate)}
+                      </Text>
+                    </Group>
                   </Stack>
                 )}
               </Group>
@@ -774,7 +839,7 @@ export function DisputeGenerateModal({
           {/* ============================================================= */}
           {/* WORKBENCH BODY — Steps 4-5                                    */}
           {/* ============================================================= */}
-          <Grid gutter={0} style={{ flex: 1, minHeight: 0 }}>
+          <Grid style={{ flex: 1, minHeight: 0 }}>
             {/* Gutter: Smart Tags Reference (Responsive) */}
             
             {/* 1. Wide screens: Full Sidebar */}
@@ -826,7 +891,7 @@ export function DisputeGenerateModal({
                 <Stack gap="xl">
                   {mode === 'existing' && (
                     <Alert variant="light" color="action">
-                      Generating for existing dispute items. Edit items from the client profile.
+                      Round {prePopulatedData?.currentRound ?? ''} will carry over verified items. These items stay locked for this round.
                     </Alert>
                   )}
 

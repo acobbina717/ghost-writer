@@ -45,8 +45,6 @@ export default defineSchema({
     clientId: v.id("clients"),
     disputeType: v.string(), // e.g., "Medical", "Collection", "Late Payment"
     craTarget: v.string(), // 'experian' | 'equifax' | 'transunion'
-    currentRound: v.number(),
-    status: v.union(v.literal("pending"), v.literal("removed"), v.literal("verified"), v.literal("no_change")),
     createdAt: v.number(),
     updatedAt: v.number(),
     // Common to all schema groups
@@ -62,37 +60,72 @@ export default defineSchema({
     monthLate: v.optional(v.string()),  // "03/2022"
   })
     .index("by_client", ["clientId"])
-    .index("by_status", ["status"]),
+    .index("by_client_cra", ["clientId", "craTarget"])
+    .index("by_client_type", ["clientId", "disputeType"]),
+
+  // ============================================================================
+  // DISPUTE ROUNDS TABLE
+  // ============================================================================
+  disputeRounds: defineTable({
+    clientId: v.id("clients"),
+    craTarget: v.string(),
+    schemaGroup: v.string(),
+    roundNumber: v.number(),
+    letterVersionId: v.id("letterVersions"),
+    startedAt: v.number(),
+    closedAt: v.optional(v.number()),
+    generatedByUserId: v.id("users"),
+    downloadedAt: v.optional(v.number()),
+  })
+    .index("by_client", ["clientId"])
+    .index("by_client_track", ["clientId", "craTarget", "schemaGroup"])
+    .index("by_letter_version", ["letterVersionId"])
+    .index("by_generated_by", ["generatedByUserId"])
+    .index("by_started_at", ["startedAt"]),
+
+  // ============================================================================
+  // DISPUTE ROUND ITEMS TABLE
+  // ============================================================================
+  disputeRoundItems: defineTable({
+    disputeRoundId: v.id("disputeRounds"),
+    disputeItemId: v.id("disputeItems"),
+    status: v.union(v.literal("pending"), v.literal("deleted"), v.literal("updated"), v.literal("verified")),
+  })
+    .index("by_round", ["disputeRoundId"])
+    .index("by_dispute_item", ["disputeItemId"])
+    .index("by_status", ["status"])
+    .index("by_round_status", ["disputeRoundId", "status"]),
 
   // ============================================================================
   // LETTERS TABLE
   // ============================================================================
   letters: defineTable({
     title: v.string(),
-    content: v.string(), // HTML with optional <!--dispute_block_start/end--> markers
+    draftContent: v.optional(v.string()), // HTML with optional <!--dispute_block_start/end--> markers
     disputeTypes: v.array(v.string()), // Must all belong to the same schema group
     applicableCRAs: v.array(v.string()), // ['experian', 'equifax', 'transunion']
     maxDisputeItems: v.optional(v.number()), // Max items per CRA per letter
+    archivedAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
-  }),
+  }).index("by_archived_at", ["archivedAt"]),
 
   // ============================================================================
-  // GENERATION LOGS TABLE
+  // LETTER VERSIONS TABLE
   // ============================================================================
-  generationLogs: defineTable({
-    clientId: v.id("clients"),
-    userId: v.id("users"),
+  letterVersions: defineTable({
     letterId: v.id("letters"),
-    disputeItemIds: v.array(v.id("disputeItems")),
-    status: v.union(v.literal("pending"), v.literal("removed"), v.literal("verified"), v.literal("no_change")),
-    downloadedAt: v.optional(v.number()),
-    createdAt: v.number(),
+    versionNumber: v.number(),
+    content: v.string(),
+    status: v.union(v.literal("draft"), v.literal("published")),
+    publishedAt: v.optional(v.number()),
+    publishedByUserId: v.optional(v.id("users")),
   })
-    .index("by_client", ["clientId"])
-    .index("by_user", ["userId"])
     .index("by_letter", ["letterId"])
-    .index("by_created_at", ["createdAt"]),
+    .index("by_letter_version", ["letterId", "versionNumber"])
+    .index("by_status", ["status"])
+    .index("by_letter_status", ["letterId", "status"])
+    .index("by_published_by", ["publishedByUserId"]),
 
   // ============================================================================
   // AUDIT LOGS TABLE

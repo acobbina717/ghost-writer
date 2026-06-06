@@ -1,7 +1,7 @@
 "use client";
 "use no memo";
 
-import { useState, Fragment, useCallback, useMemo } from "react";
+import { useState, Fragment, useCallback, useMemo, useEffect } from "react";
 import {
   useReactTable,
   getCoreRowModel,
@@ -53,6 +53,12 @@ export function ClientsTable({ clients }: ClientsTableProps) {
   ] = useDisclosure(false);
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 60000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const filteredData = useMemo(() => {
     if (!search.trim()) return clients;
@@ -72,8 +78,8 @@ export function ClientsTable({ clients }: ClientsTableProps) {
   );
 
   const columns = useMemo(
-    () => createColumns(handleDeleteClick),
-    [handleDeleteClick],
+    () => createColumns(handleDeleteClick, now),
+    [handleDeleteClick, now],
   );
 
   const loadDisputeItems = useCallback(
