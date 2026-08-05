@@ -47,3 +47,15 @@ next-env.d.ts
 
 .project-prompts/
 
+
+# Word lock files
+~$*
+
+# Private, copyrighted client material — NEVER commit or push.
+# Real dispute letters and anything derived from them. This repo is PUBLIC.
+/fixtures/
+*.docx
+*.pdf
+
+# Claude Code agent worktrees
+/.claude/worktrees/
