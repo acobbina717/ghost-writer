@@ -56,9 +56,24 @@ function getFilteredDisputeTypes(selected: string[]): string[] {
 interface LetterFormProps {
   mode: 'create' | 'edit';
   letter?: LetterWithContent;
+  /** PROTOTYPE ONLY (#21) — rendered inside Letter Settings. Remove with the prototype. */
+  prototypeSettingsSlot?: React.ReactNode;
+  /** PROTOTYPE ONLY (#21) — rendered over the empty canvas. Remove with the prototype. */
+  prototypeCanvasOverlay?: React.ReactNode;
+  /** PROTOTYPE ONLY (#21) — pushes imported HTML into the canvas. Remove with the prototype. */
+  prototypeSeedContent?: string | null;
+  /** PROTOTYPE ONLY (#21) — lets a variant dismiss its overlay once typing starts. */
+  prototypeOnContentChange?: (html: string) => void;
 }
 
-export function LetterForm({ mode, letter }: LetterFormProps) {
+export function LetterForm({
+  mode,
+  letter,
+  prototypeSettingsSlot,
+  prototypeCanvasOverlay,
+  prototypeSeedContent,
+  prototypeOnContentChange,
+}: LetterFormProps) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const createLetter = useMutation(api.letters.createLetter);
@@ -155,6 +170,11 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
       setRightVersionId((current) => current ?? publishedVersions[publishedVersions.length - 1]._id);
     }
   }, [publishedVersions]);
+
+  // PROTOTYPE ONLY (#21) — seed the canvas from a fake import.
+  useEffect(() => {
+    if (prototypeSeedContent) setContent(prototypeSeedContent);
+  }, [prototypeSeedContent]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -396,6 +416,8 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
       <Paper withBorder p="lg">
         <Title order={3} mb="md">Letter Settings</Title>
         <Stack gap="md">
+          {/* PROTOTYPE ONLY (#21) */}
+          {prototypeSettingsSlot}
           <TextInput
             label="Title"
             placeholder="e.g., Medical Debt Dispute Letter"
@@ -538,11 +560,17 @@ export function LetterForm({ mode, letter }: LetterFormProps) {
                     maxWidth: LAYOUT.PAPER_MAX_WIDTH,
                     width: '100%',
                     backgroundColor: 'var(--bg-surface)',
+                    position: 'relative',
                   }}
                 >
+                  {/* PROTOTYPE ONLY (#21) — the empty-canvas chooser */}
+                  {prototypeCanvasOverlay}
                   <TiptapEditor
                     content={content}
-                    onChange={setContent}
+                    onChange={(html) => {
+                      setContent(html);
+                      prototypeOnContentChange?.(html);
+                    }}
                     placeholder="Start writing your dispute letter template..."
                     disputeTypes={disputeTypes}
                     hideSidebar
