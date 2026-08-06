@@ -10,7 +10,6 @@
 import { useState } from 'react';
 import { Button, Group, Paper, Stack, Text, Title, UnstyledButton } from '@mantine/core';
 import {
-  IconArrowLeft,
   IconChevronRight,
   IconHistory,
   IconPencil,
@@ -126,9 +125,12 @@ export function VariantA({ ctx }: { ctx: 'letter' | 'version' }) {
             disabled={ctx !== 'version'}
             onClick={() => { setSeed('<p>[Seeded from v3 — prototype stub]</p>'); setEntered(true); }}
           />
-          <Group>
-            <Button variant="subtle" leftSection={<IconArrowLeft size={16} />}>Cancel</Button>
-          </Group>
+          {/*
+            No Cancel button — ruled 2026-08-06. This is the *base* screen for the
+            new-letter / new-version route, not a step inside a flow, so there is
+            nothing to cancel back to. The app shell already provides the way out:
+            breadcrumbs (Letter Library is linkable) plus the nav, on every page.
+          */}
         </Stack>
       )}
 
