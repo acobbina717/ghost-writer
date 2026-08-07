@@ -14,6 +14,11 @@ smart tags (`{{...}}`) that are hydrated with client/dispute data at
 generation time. A template is the stable identity; its editable content
 lives in versions.
 
+**A template's identity is the job it does, not its prose.** A ground-up
+rewrite of the body is still the same template, published as its next version —
+that is how the admin measures whether the rewrite improved results. Two
+letters doing the same job are never separate templates.
+
 ### Letter version
 An immutable snapshot of a letter template's content. Editing a template
 publishes a new version; prior versions are frozen, never destroyed. A
@@ -31,10 +36,48 @@ versioning manually today — the system formalizes it.
   designation; specialists see all published versions with per-version
   performance rates and choose freely.
 
-**Unpublish + edit:** an admin can unpublish a version and edit it (fix a typo,
-correct formatting) only if no dispute rounds have referenced it yet. If rounds
-exist, the version is part of the historical record — the admin sees a warning
-and must create a new version instead.
+### Change note
+A short note the admin writes when publishing a version, saying what changed
+and why. Required at publish — it is the only thing a specialist has, besides
+the version's rate, to judge one version of a letter against another. A
+letter's first version has nothing to compare against and needs none.
+
+**Required for revisions too, with no exemption for small changes.** A new
+version announces itself by appearing in the picker as a new row; a revision
+replaces its predecessor's row silently. The change note is the only record
+that a revision happened at all.
+
+**The four acts.** "Edit" names exactly one of them; the others have their own
+words and never borrow it.
+- **Edit** — change the unpublished draft. Always free, unlimited, creates no
+  record.
+- **Unpublish + edit** — pull a published version back to draft and change it,
+  keeping its number. Permitted **only** while no dispute round has referenced
+  it. An unused version has no historical record worth preserving, so fixing it
+  in place is cheaper than minting a revision for a letter nobody received.
+- **Revise** — publish a small change to a used version as v3.1. See *Revision*.
+- **New version** — publish as v4, earning its own track record from zero.
+
+### Revision
+A published change too small to be a new version. Revising v3 freezes v3's
+content untouched and writes a new immutable row numbered **v3.1**, which
+**replaces** v3 in the specialist picker and **folds into v3's success-rate
+pool**. Rounds that referenced v3 still resolve to v3's exact content, so the
+historical record is intact — a revision simply does not *present* as a new
+version. This is what stops typo fixes and formatting tweaks fragmenting
+per-version rates into samples too small to compare.
+
+**A used version is never edited in place, at any change size.** Generated PDFs
+are not stored anywhere; they are rendered on demand from the version's content.
+That content is therefore the only record of what a client was actually sent,
+and overwriting it destroys that evidence.
+
+**The admin declares whether a change is a revision or a new version**, before
+editing. Size of change does not decide it and cannot: a one-word change
+published as a new version to earn its own rate against its predecessor is a
+deliberate experiment. A change detector may **question** a large change filed
+as a revision — that one silently pollutes the pooled rate — but never questions
+a small change filed as a new version, and the admin always overrules.
 
 **Archiving:** admins can archive an entire letter (soft delete). Archiving
 sets `letters.archivedAt` — the letter and all its versions are immediately
@@ -47,21 +90,27 @@ retained.
 - `letters` table holds template identity (title, dispute types, applicable
   CRAs, `draftContent`). Does not store `content` directly.
 - `letterVersions` table holds immutable snapshots: `letterId`, `versionNumber`,
-  `content`, `publishedAt`, `publishedByUserId`, `status` (`draft` | `published`).
+  `content`, `publishedAt`, `publishedByUserId`, `status` (`draft` | `published`),
+  and `revisionOf` — set on a revision to the version it revises, which is what
+  pools their rates and collapses them to one row in the picker.
 - `disputeRounds.letterVersionId` points to the exact version used — never
   changes after the fact.
 
-**Version diff:** admins can compare any two versions via a highlighted diff
-(word/line-level changes, red/green). The diff lives in a full-screen overlay
-to avoid squeezing the editor. Access points:
-1. When clicking "Create New Version," if prior versions exist, the system
-   prompts: [Review Diff] or [Skip, start blank].
-2. A persistent button inside the editor lets admins open the diff overlay at
-   any time as a fallback.
+**Version comparison:** admins can compare versions to see what changed, and
+can compare a draft in progress against a published version. What is being
+compared is the *letter*, not only its prose — formatting, table structure and
+smart tag placement are part of what changed. Comparison is an admin tool;
+specialists judge a version by its change note and its rate, not by a diff.
 
-The new version's editor always starts **blank** — the admin copies what they
-want from the diff view. True revert is not supported — it would blend
-performance track records.
+**Seeding:** a new version's draft may be seeded from any published version of
+the same letter, or started blank — the admin chooses each time. Seeding copies
+content into the draft only: the source version stays published and frozen, and
+the new version is a new row earning its own track record from zero.
+
+**Seeding is not reverting.** It does not blend performance track records —
+that rationale defends *not reverting*, which remains unsupported: a version
+referenced by a dispute round is part of the historical record and history is
+never repointed at an earlier version.
 
 ### Specialist
 A `team`-role user (credit repair specialist) who generates letters for their
