@@ -10,7 +10,6 @@ import { useEffect } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { ActionIcon, Group, Paper, Text } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import { Z } from '@/theme/ghost-theme';
 
 interface PrototypeSwitcherProps {
   variants: { key: string; name: string }[];
@@ -61,7 +60,10 @@ export function PrototypeSwitcher({ variants, current, extra }: PrototypeSwitche
         bottom: 16,
         left: '50%',
         transform: 'translateX(-50%)',
-        zIndex: Z.MOBILE_NAV + 10,
+        // Above Mantine's Modal (default zIndex 200) — Variant B is a fullScreen
+        // Modal, and at Z.MOBILE_NAV + 10 the switcher renders underneath it,
+        // stranding you on B with no visible way back.
+        zIndex: 500,
         backgroundColor: 'var(--mantine-color-dark-8, #111)',
         color: '#fff',
       }}
