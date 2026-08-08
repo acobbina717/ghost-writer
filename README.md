@@ -82,14 +82,8 @@ Ghost-Writer transforms the credit dispute workflow by eliminating manual data e
    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=<your-clerk-key>
    CLERK_SECRET_KEY=<your-clerk-secret>
 
-   # Browserless.io
-   BROWSERLESS_API_KEY=<your-browserless-key>
-
    # Sentry (optional)
    SENTRY_DSN=<your-sentry-dsn>
-
-   # Admin Setup
-   LEAD_ADMIN_EMAIL=<admin-email>
    ```
 
 4. **Initialize Convex**
@@ -97,7 +91,23 @@ Ghost-Writer transforms the credit dispute workflow by eliminating manual data e
    pnpm convex dev
    ```
 
-5. **Run the development server**
+5. **Set the Convex deployment environment variables**
+
+   Convex functions run on the deployment, not in Next.js, so they **cannot read
+   `.env.local`**. These must be set on the deployment itself:
+
+   ```bash
+   npx convex env set BROWSERLESS_API_KEY <your-browserless-key>
+   npx convex env set CLERK_SECRET_KEY <your-clerk-secret>
+   npx convex env set CLERK_JWT_ISSUER_DOMAIN <your-clerk-issuer-domain>
+   npx convex env set LEAD_ADMIN_EMAIL <admin-email>
+   ```
+
+   Check what is already set with `npx convex env list`. A missing
+   `BROWSERLESS_API_KEY` surfaces as `PDF service not configured` when generating
+   a letter PDF.
+
+6. **Run the development server**
    ```bash
    pnpm dev
    ```
