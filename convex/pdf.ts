@@ -90,7 +90,12 @@ export const generatePdf = action({
       throw new Error("PDF service not configured");
     }
 
-    const browserlessUrl = process.env.BROWSERLESS_API_URL || 'https://chrome.browserless.io/pdf';
+    // Browserless authenticates via a ?token= query parameter. An Authorization
+    // header is rejected at the edge with a 500 before reaching its auth layer.
+    const browserlessUrl = new URL(
+      process.env.BROWSERLESS_API_URL || 'https://chrome.browserless.io/pdf'
+    );
+    browserlessUrl.searchParams.set('token', apiKey);
 
     // Build styled HTML — Arial is a system font, no @import needed
     const styledHtml = `
@@ -107,7 +112,6 @@ export const generatePdf = action({
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         html: styledHtml,
