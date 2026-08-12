@@ -88,6 +88,23 @@ in the body is the classic vector for hiding text.
 `color` is **not** decided here. It is the one property both contexts want, and
 it belongs to #41.
 
+**Amended by ADR-0005 (#41).** The two preceding paragraphs no longer describe
+the system. #41 ruled that `color` and `background-color` are indivisible — one
+cannot be allowed without silently rendering white-on-white text invisible — so
+the **body carries `background-color` too**, and both profiles gain `color`.
+
+The split survives, but not on the grounds stated above:
+
+- **On CSS the delta is now `padding`, and nothing else.** The union argument
+  has almost entirely collapsed.
+- **On tags it holds firmly** — furniture has no business accepting headings,
+  lists, `a`, `hr`, `blockquote` or `div` — and it holds on the `span` class
+  allowlist that #31's CSS-drawn checkbox introduces.
+
+Two mechanics also settled there: the profiles are objects dispatching to one of
+two module-scope `FilterXSS` instances rather than two copied functions, and
+**CSS values are validated, not just property names**. See ADR-0005.
+
 ### Page margin — single-sourced and computed, baseline 2in
 
 `LETTER_CSS` sets `body { padding: 1in }` while the Browserless call sets a 1in
@@ -103,19 +120,40 @@ Note that the accidental double margin was, until now, the thing preventing the
 overprint failure below. Consolidating naively to 1in would have removed that
 clearance.
 
-### PDF import — graded on tagged vs untagged
+### PDF import — graded on artifact-tagged vs not
 
-- **Tagged (Word "Save As" → PDF): recoverable**, via the `/Artifact` pagination
-  path. Word marks page furniture as `/Artifact` (ISO 32000-1 §14.8.2.2); #19
-  measured 22 such tags on the real corpus and identified them as the page
-  footers. They are dropped by the struct-tree walk *by design*, not absent from
-  the file.
+**Amended by #50 (2026-08-11): the axis is not "tagged vs untagged".** #50 ran
+the experiment this section was waiting on and found that a PDF can be *richly*
+tagged and still carry no artifacts at all, so grading on tagging alone would
+call a file recoverable when it is not. The grading below is per export route,
+measured across all 11 corpus PDFs.
+
+- **Word "Save As" → PDF: recoverable — now confirmed by experiment, not
+  inferred.** Word marks page furniture as `/Artifact` (ISO 32000-1 §14.8.2.2),
+  and #50 extracted it: pdf.js exposes artifact marked-content via
+  `getTextContent({ includeMarkedContent: true })`, and the extracted text
+  matches the DOCX furniture parts — **100%** against `header1.xml` +
+  `footer1.xml` on all 6 pages of letter 04, **92%** against `footer1.xml` on
+  all 5 pages of letter 01, the gap being the `PAGE \* MERGEFORMAT` field
+  result rather than a mismatch. They are dropped by the struct-tree walk *by
+  design*, not absent from the file.
+- **Google Docs export: tagged, but NOT recoverable.** It emits a rich tag set
+  (`H1`, `H2`, `H3`, `P`, `LI`, `LBody`, `Span`) and **zero** `/Artifact`.
+  Google does not mark furniture as an artifact. This is the case that breaks
+  the old grading.
+- **iOS export: not recoverable.** `P`×179 and zero `/Artifact` — consistent
+  with #17's finding that this route emits no table structure either.
 - **Untagged (Quartz print-to-PDF): red.** `/StructTreeRoot`, `/MarkInfo
-  /Marked` and `/Artifact` are all 0. Furniture is not specially limited here;
-  the file carries no structure at all.
+  /Marked` and `/Artifact` are all 0 — #50 confirms pdf.js reports *no marked
+  content whatsoever* on this route. Furniture is not specially limited here;
+  the file carries no structure at all. Note it is still *geometrically*
+  detectable — letter 02's running header renders as an identical `612x61`
+  filled bar carrying the same 138 characters at the same y on all 5 pages —
+  but the file does not label it as furniture.
 
 This folds into #19's ruling that PDF import fidelity is a property of which
-export menu the admin clicks, not of our code.
+export menu the admin clicks, not of our code — and sharpens #27's "tagged ≠
+safe" onto a second axis: **tagged ≠ artifact-tagged.**
 
 ## Considered Options
 
@@ -153,10 +191,20 @@ export menu the admin clicks, not of our code.
 
 ## Unverified
 
-- **The `/Artifact` recovery path has not been run.** #19 counted artifacts but
-  never extracted one, never confirmed a `/Pagination` subtype or a populated
-  `/Attached` array, and never checked whether pdf.js exposes artifact
-  marked-content — `getStructTree()` by definition will not, so it needs the
-  operator-list path.
+- ~~**The `/Artifact` recovery path has not been run.**~~ **Run and confirmed by
+  #50 (2026-08-11)** — pdf.js does expose artifact marked-content, artifact text
+  was extracted and matched against the DOCX furniture parts, and the grading
+  above is now measured rather than inferred. **One residual, and it is not a
+  gap in the corpus but in the tool: `/Subtype` (`/Pagination`) and `/Attached`
+  cannot be observed through pdf.js at all.** It discards the artifact property
+  dict at the worker boundary, keeping only the tag name and MCID
+  (`pdf.worker.mjs:41486`), so no corpus and no pdf.js version can answer those
+  two questions — they need a raw PDF object reader. Nothing in this ADR depends
+  on them. Artifacts carry no MCID (0 of 25 and 0 of 24 runs measured), as ISO
+  32000-1 implies for content outside the structure tree.
+- **The false-attachment case that would most likely break block-fill recovery
+  is unmeasured**: the corpus contains no two differently-shaded blocks that are
+  vertically adjacent. #50 measured a 0% false-attachment rate on 26 block fills,
+  but nothing in the corpus exercises that case.
 - **All rendering findings are specific to `HeadlessChrome/151.0.0.0`.** A
   Browserless upgrade invalidates them.
