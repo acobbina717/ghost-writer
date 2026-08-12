@@ -132,11 +132,11 @@ measured across all 11 corpus PDFs.
   inferred.** Word marks page furniture as `/Artifact` (ISO 32000-1 §14.8.2.2),
   and #50 extracted it: pdf.js exposes artifact marked-content via
   `getTextContent({ includeMarkedContent: true })`, and the extracted text
-  matches the DOCX furniture parts — **100%** against `header1.xml` +
-  `footer1.xml` on all 6 pages of letter 04, **92%** against `footer1.xml` on
-  all 5 pages of letter 01, the gap being the `PAGE \* MERGEFORMAT` field
-  result rather than a mismatch. They are dropped by the struct-tree walk *by
-  design*, not absent from the file.
+  matches the DOCX furniture parts — **100%** against `header1/2/3.xml` +
+  `footer1/2/3.xml` on all 6 pages of letter 04, **92%** against
+  `footer1/2/3.xml` on all 5 pages of letter 01, the gap being the `PAGE \*
+  MERGEFORMAT` field result rather than a mismatch. They are dropped by the
+  struct-tree walk *by design*, not absent from the file.
 - **Google Docs export: tagged, but NOT recoverable.** It emits a rich tag set
   (`H1`, `H2`, `H3`, `P`, `LI`, `LBody`, `Span`) and **zero** `/Artifact`.
   Google does not mark furniture as an artifact. This is the case that breaks

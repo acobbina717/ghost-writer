@@ -10,13 +10,17 @@ The admin reported that uploaded documents carry colour and that colour must
 reach the specialist's downloaded letter — and, in the same breath, *"maybe we
 need a new PDF pipeline."* #41 settled both halves.
 
-Today no colour reaches the PDF at all, and it dies in three places: the
+Today no colour reaches the PDF at all, and it dies in two places: the
 sanitiser's `SAFE_CSS_PROPERTIES` allows only `text-align`, `font-family`,
-`font-size` and `line-height` (`convex/pdf.ts:26-31`); `LETTER_CSS` declares no
-colour vocabulary (`convex/constants.ts:169`); and `TextStyle` is registered in
-the editor (`TiptapEditor.tsx:170`) without `Color` or `BackgroundColor`, so
-ProseMirror drops imported colour at parse time, *before* the sanitiser is
-reached. Widening the allowlist alone changes nothing.
+`font-size` and `line-height` (`convex/pdf.ts:26-31`); and `TextStyle` is
+registered in the editor (`TiptapEditor.tsx:170`) without `Color` or
+`BackgroundColor`, so ProseMirror drops imported colour at parse time, *before*
+the sanitiser is reached. Widening the allowlist alone changes nothing.
+
+`LETTER_CSS` (`convex/constants.ts:169`) declares no colour vocabulary either,
+but that is **not** a third failure site — an absent declaration destroys
+nothing. It is a constraint on the fix rather than a cause of the bug; see
+Consequences.
 
 The corpus was measured for colour rather than assumed about. Four of five
 letters carry it; `c00000` marks statute citations and demand headers, greys
@@ -68,9 +72,12 @@ be **registered** in `TiptapEditor.tsx`, and the toolbar control is hand-built �
 
 ### One contract on both import paths, and no grading by delivery channel
 
-Colour is recoverable from PDF on **all four export routes**, measured against
-all 11 corpus files: exact hex on the Word, iOS and Google routes, ±1 per
-channel on macOS print. It never touches `getStructTree()` — it rides the
+Colour is recoverable from PDF on **every export route that carries colour**,
+measured against all 11 corpus files: exact hex on the Word and iOS routes, ±1
+per channel on macOS print. The Google Docs export recovered nothing, which is
+the correct result rather than a failure — that DOCX declares no colour at all
+— so that route is **untested** for colour fidelity, not confirmed at exact
+hex. It never touches `getStructTree()` — it rides the
 operator list, which behaves identically on tagged and untagged files, which is
 why untagged print-to-PDF recovers colour as well as Word Save As does. So
 colour carries the same promise on both paths, inside #30's single three-verdict
@@ -82,6 +89,49 @@ submission — so the channel is unknowable at import *and* at publish. One
 rendered PDF serves all three, and colour therefore cannot be graded by channel:
 degrading fills to protect the fax case would degrade the online case, where
 colour is free and lossless.
+
+Two channel-shaped features surfaced alongside this ruling. Neither is colour,
+and both were spun out with a disposition:
+
+- **A recommended delivery channel set by the admin at publish** — admin-authored
+  and unbuilt; nothing named `channel`, `deliver` or `submitted` exists in
+  `schema.ts`. **Ruled in scope for this map**, as its own ticket.
+- **The delivery channel recorded when marking dispute results** — a specialist
+  surface, not authoring, and `disputeRoundItems.status`
+  (`convex/schema.ts:92`) carries no channel dimension. **Ruled out of scope.**
+
+### Fill-to-element correlation, and the three rules it imposes
+
+#50 ran the experiment this ADR originally deferred, over all 11 corpus PDFs.
+Correlation **works**: 26 of 26 block fills attached to text, with **zero
+unattached and zero false attachments**, reproduced identically on a second
+run. The size filter this ADR predicted would be needed is confirmed
+sufficient — `w > 40 && h > 6`, dropping `ffffff`, takes letter 01's 102 filled
+paths down to 12, and every survivor is a real block fill. Recovered colours
+were reconciled against `word/document.xml`'s own `w:shd`/`w:color` counts, so
+the result is validated against the source rather than merely self-consistent.
+
+Three findings bind the implementation:
+
+- **The unit is a block-level *region* — paragraph *or table cell*.** Letter
+  02's two largest captures are single-cell tables used as shaded callout
+  boxes: 2,497 characters captured against 2,534 declared in the DOCX, 98.5%
+  agreement. Treating the paragraph as the unit misreads these as over-capture.
+- **Adjacent same-colour rects must be merged, because the export route decides
+  decomposition.** Print-to-PDF emits one rect per shaded region; Word Save As
+  emits one rect per *line*. Letter 01's `fbe9e9` callout — one paragraph, 595
+  characters — arrives as **1 rect** via print and **6** via Word Save As.
+  Taking each rect as a block would render six shaded blocks where the author
+  wrote one.
+- **Word Save As double-draws shaded table cells, so dedup is required.**
+  `230x22` and `219x11` cover the same 19-character run; `223x22` and `212x11`
+  the same 30-character run. Dedup is safe — the overlapping pair always agrees
+  on colour.
+
+One implementation note, because #50 lost an iteration to it and flagged it for
+exactly this reader: in pdf.js, `restore` reverts the **fill colour** as well as
+the CTM. Push and pop `{ctm, fill}` together. Tracking the CTM alone yields
+colours that appear to contradict the measurement above.
 
 ### A deterministic contrast check at publish
 
@@ -208,11 +258,10 @@ costs nothing.
 
 ## Unverified
 
-- **Fill-to-element correlation on PDF import has not been demonstrated.** The
-  probe proved fills are present with correct colour and geometry; it did not
-  attach a fill to the right paragraph or cell. Letter 01's Word export emits
-  102 filled paths of which only 12 are block-sized — the rest are hairline
-  borders and 1×1 glyph artifacts — so a size filter is required. Tractable, not
-  proven. → #50.
+- **The false-attachment case most likely to break fill correlation is
+  unmeasured.** #50's 0% false-attachment rate is measured over a corpus that
+  contains **no two vertically adjacent differently-shaded blocks** — precisely
+  the case most likely to mis-assign. Recorded identically in ADR-0004's
+  Unverified section, because it bounds the furniture ruling and this one alike.
 - **The 3:1 threshold is calibrated against a five-letter corpus** in which every
   letter is an unfilled template. A sixth letter could land in the empty band.
