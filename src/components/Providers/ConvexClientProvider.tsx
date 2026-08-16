@@ -5,7 +5,13 @@ import { useAuth } from '@clerk/nextjs';
 import { ConvexReactClient } from 'convex/react';
 import { ReactNode } from 'react';
 
-const convex = new ConvexReactClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
+// `expectAuth` holds queries back until the first auth token has been sent.
+// Without it the client issues queries before Clerk has loaded, so
+// `getCurrentUser` runs with no identity and resolves to `null` — which the
+// route gates read as "no such user" and act on. See issue #55.
+const convex = new ConvexReactClient(process.env.NEXT_PUBLIC_CONVEX_URL!, {
+  expectAuth: true,
+});
 
 interface ConvexClientProviderProps {
   children: ReactNode;
