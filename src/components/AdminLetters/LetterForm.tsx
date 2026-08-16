@@ -64,6 +64,13 @@ interface LetterFormProps {
   prototypeSeedContent?: string | null;
   /** PROTOTYPE ONLY (#21) — lets a variant dismiss its overlay once typing starts. */
   prototypeOnContentChange?: (html: string) => void;
+  /** PROTOTYPE ONLY (#33) — settings answered on the base screen, carried into the editor. */
+  prototypeSeedSettings?: {
+    title: string;
+    disputeTypes: string[];
+    applicableCRAs: string[];
+    maxDisputeItems: number | undefined;
+  };
 }
 
 export function LetterForm({
@@ -73,6 +80,7 @@ export function LetterForm({
   prototypeCanvasOverlay,
   prototypeSeedContent,
   prototypeOnContentChange,
+  prototypeSeedSettings,
 }: LetterFormProps) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -86,16 +94,16 @@ export function LetterForm({
   );
 
   // Form state
-  const [title, setTitle] = useState(letter?.title || '');
+  const [title, setTitle] = useState(prototypeSeedSettings?.title || letter?.title || '');
   const [content, setContent] = useState(letter?.content || '');
   const [disputeTypes, setDisputeTypes] = useState<string[]>(
-    (letter?.disputeTypes as string[]) || []
+    prototypeSeedSettings?.disputeTypes ?? ((letter?.disputeTypes as string[]) || [])
   );
   const [applicableCRAs, setApplicableCRAs] = useState<string[]>(
-    (letter?.applicableCRAs as string[]) || []
+    prototypeSeedSettings?.applicableCRAs ?? ((letter?.applicableCRAs as string[]) || [])
   );
   const [maxDisputeItems, setMaxDisputeItems] = useState<number | undefined>(
-    (letter?.maxDisputeItems as number | undefined) ?? undefined
+    prototypeSeedSettings?.maxDisputeItems ?? (letter?.maxDisputeItems as number | undefined) ?? undefined
   );
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState(() => getDraftSnapshot({
     title: letter?.title || '',
